@@ -290,7 +290,7 @@ const SERIES = {
   components: [
     makeComponent('battery', 'bat1', 170, 480, { voltage: 6 }, 0),
     makeComponent('switch', 'sw1', 390, 480, { closed: true }, 0),
-    makeComponent('rheostat', 'rh1', 640, 480, { value: 12 }, 0),
+    makeComponent('rheostat', 'rh1', 617, 480, { value: 12 }, 0),
     makeComponent('ammeter', 'am1', 640, 160, { range: 0.6 }, 0),
     makeComponent('bulb', 'lamp1', 850, 160, {}, 0),
   ],
@@ -316,7 +316,7 @@ const MEASURE = {
   components: [
     makeComponent('battery', 'bat1', 170, 480, { voltage: 6 }, 0),
     makeComponent('switch', 'sw1', 390, 480, { closed: true }, 0),
-    makeComponent('rheostat', 'rh1', 640, 480, { value: 12 }, 0),
+    makeComponent('rheostat', 'rh1', 617, 480, { value: 12 }, 0),
     makeComponent('ammeter', 'am1', 640, 160, { range: 0.6 }, 0),
     makeComponent('bulb', 'lamp1', 850, 160, {}, 0),
     makeComponent('voltmeter', 'vm1', 850, 350, { range: 3 }, 0),
@@ -349,44 +349,32 @@ const RELAY = {
   en: 'RELAY & BELL',
   note: '低压控制回路吸合继电器，触点闭合后电铃工作。',
   components: [
-    makeComponent('battery', 'batC', 180, 520, { voltage: 6 }, 0),
-    makeComponent('switch', 'swC', 380, 520, { closed: false }, 0),
-    makeComponent('relay', 'relay1', 500, 310, {}, 0),
+    makeComponent('battery', 'batC', 180, 480, { voltage: 6 }, 0),
+    makeComponent('switch', 'swC', 380, 480, { closed: false }, 0),
+    makeComponent('relay', 'relay1', 650, 400, {}, 0),
     makeComponent('battery', 'batL', 180, 110, { voltage: 3 }, 0),
     makeComponent('bell', 'bell1', 380, 110, {}, 0),
   ],
   wires: [
-    // 控制回路：电池 → 开关 → 线圈
+    // 控制回路：电池 → 开关 → 线圈，再沿底部回到电池
     wire('batC', 'b', 'swC', 'a'),
     wire('swC', 'b', 'relay1', 'c0', [
-      { x: 442, y: 520 },
-      { x: 442, y: 420 },
-      { x: 404, y: 420 },
+      { x: 494, y: 480 },
+      { x: 494, y: 438 },
     ]),
     wire('relay1', 'c1', 'batC', 'a', [
-      { x: 596, y: 400 },
-      { x: 940, y: 400 },
-      { x: 940, y: 590 },
-      { x: 104, y: 590 },
-      { x: 104, y: 520 },
+      { x: 940, y: 438 },
+      { x: 940, y: 600 },
+      { x: 85, y: 600 },
+      { x: 85, y: 480 },
     ]),
-    // 工作回路：电池 → 电铃 → 继电器常开触点
-    wire('batL', 'b', 'bell1', 'a', [
-      { x: 260, y: 110 },
-      { x: 322, y: 110 },
-    ]),
-    wire('bell1', 'b', 'relay1', 'k0', [
-      { x: 448, y: 110 },
-      { x: 448, y: 220 },
-      { x: 404, y: 220 },
-      { x: 404, y: 280 },
-    ]),
+    // 工作回路：电池 → 电铃 → COM / NO，再沿顶部回到电池
+    wire('batL', 'b', 'bell1', 'a'),
+    wire('bell1', 'b', 'relay1', 'k0', [{ x: 453, y: 362 }]),
     wire('relay1', 'k1', 'batL', 'a', [
-      { x: 600, y: 220 },
-      { x: 940, y: 220 },
-      { x: 940, y: 44 },
-      { x: 104, y: 44 },
-      { x: 104, y: 110 },
+      { x: 769, y: 70 },
+      { x: 85, y: 70 },
+      { x: 85, y: 110 },
     ]),
   ],
 };

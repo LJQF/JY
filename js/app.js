@@ -115,11 +115,26 @@ function loadState() {
         Array.isArray(parsed.wires) &&
         parsed.components.every((c) => TYPES[c.type])
       ) {
+        if (needsExampleLayoutRefresh(parsed)) {
+          return normalizeState(cloneExample(parsed.id));
+        }
         return normalizeState(parsed);
       }
     }
   } catch (_) {}
   return normalizeState(cloneExample('series'));
+}
+
+function needsExampleLayoutRefresh(parsed) {
+  if (parsed.id === 'series' || parsed.id === 'measure') {
+    const rh = parsed.components.find((c) => c && c.id === 'rh1');
+    return !!rh && Number(rh.x) === 640;
+  }
+  if (parsed.id === 'relay') {
+    const relay = parsed.components.find((c) => c && c.id === 'relay1');
+    return !!relay && Number(relay.x) === 500 && Number(relay.y) === 310;
+  }
+  return false;
 }
 
 function normalizeState(input) {

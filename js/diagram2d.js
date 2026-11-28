@@ -15,6 +15,7 @@ const INK = '#24313c';
 const PAPER = '#f8f3e7';
 const MUTED = '#6f7a80';
 const ACCENT = '#129a91';
+const WIRE_RADIUS = 22;
 
 let uidCounter = 0;
 const uid = (prefix = 'id') => `${prefix}${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
@@ -169,7 +170,7 @@ export class Diagram2D {
     const via = (this.pending.via || []).map((p) => ({ x: p.x, y: p.y }));
     const end = this.hoverPoint || start;
     const raw = [start, ...via, end];
-    const path = roundedPath(orthogonalizePoints(raw), 11);
+    const path = roundedPath(orthogonalizePoints(raw), WIRE_RADIUS);
     return { path, start, end, via };
   }
 
@@ -239,7 +240,7 @@ export class Diagram2D {
       }
       points.push(q1, p1);
     }
-    return roundedPath(orthogonalizePoints(points), 11);
+    return roundedPath(orthogonalizePoints(points), WIRE_RADIUS);
   }
 
   componentMarkup(comp, selected) {
@@ -1100,7 +1101,7 @@ function orthogonalizePoints(points) {
   return out;
 }
 
-function roundedPath(points, radius = 10) {
+function roundedPath(points, radius = WIRE_RADIUS) {
   const pts = [];
   for (const p of points) {
     if (!p) continue;
