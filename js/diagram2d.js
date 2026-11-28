@@ -20,6 +20,17 @@ const WIRE_RADIUS = 22;
 let uidCounter = 0;
 const uid = (prefix = 'id') => `${prefix}${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
 
+function selectedComponentIds(selection) {
+  if (!selection) return [];
+  if (selection.kind === 'component' && selection.id) return [selection.id];
+  if (selection.kind === 'multi' && Array.isArray(selection.ids)) return selection.ids;
+  return [];
+}
+
+function selectionHasComponent(selection, id) {
+  return selectedComponentIds(selection).includes(id);
+}
+
 export class Diagram2D {
   constructor(svg, options) {
     this.svg = svg;
@@ -30,6 +41,7 @@ export class Diagram2D {
     this.pending = null;
     this.drag = null;
     this.panDrag = null;
+    this.marquee = null;
     this.hoverPoint = { x: 0, y: 0 };
     this.spaceDown = false;
     this.renderQueued = false;
@@ -60,11 +72,9 @@ export class Diagram2D {
   setSelection(selection) {
     if (!this.state) return;
     this.state.selected = selection;
+    const selectedIds = new Set(selectedComponentIds(selection));
     for (const el of this.svg.querySelectorAll('.component')) {
-      el.classList.toggle(
-        'is-selected',
-        selection?.kind === 'component' && el.dataset.comp === selection.id,
-      );
+      el.classList.toggle('is-selected', selectedIds.has(el.dataset.comp));
     }
     for (const el of this.svg.querySelectorAll('.wire')) {
       el.classList.toggle(
@@ -75,9 +85,12 @@ export class Diagram2D {
     const overlay = this.svg.querySelector('.overlay-layer');
     if (!overlay) return;
     overlay.querySelector('.selection')?.remove();
-    if (selection?.kind === 'component') {
-      const comp = this.state.components.find((c) => c.id === selection.id);
+    if (selectedIds.size === 1) {
+      const comp = this.state.components.find((c) => c.id === [...selectedIds][0]);
       if (comp) overlay.insertAdjacentHTML('afterbegin', this.selectionMarkup(comp));
+    } else if (selectedIds.size > 1) {
+      const comps = this.state.components.filter((c) => selectedIds.has(c.id));
+      if (comps.length > 1) overlay.insertAdjacentHTML('afterbegin', this.groupSelectionMarkup(comps));
     }
   }
 
@@ -96,9 +109,13 @@ export class Diagram2D {
     parts.push('</g>');
     parts.push(`<g class="label-layer">${this.labelsMarkup()}</g>`);
     parts.push('<g class="overlay-layer">');
-    if (selected && selected.kind === 'component') {
-      const comp = s.components.find((c) => c.id === selected.id);
+    const selectedIds = selectedComponentIds(selected);
+    if (selectedIds.length === 1) {
+      const comp = s.components.find((c) => c.id === selectedIds[0]);
       if (comp) parts.push(this.selectionMarkup(comp));
+    } else if (selectedIds.length > 1) {
+      const comps = s.components.filter((c) => selectedIds.includes(c.id));
+      if (comps.length > 1) parts.push(this.groupSelectionMarkup(comps));
     }
     parts.push(this.previewMarkup());
     parts.push(this.boardFurniture());
@@ -179,6 +196,36 @@ export class Diagram2D {
         <path d="M ${x + w - 9} ${y + 1} H ${x + w - 1} V ${y + 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
         <path d="M ${x + 1} ${y + h - 9} V ${y + h - 1} H ${x + 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
         <path d="M ${x + w - 9} ${y + h - 1} H ${x + w - 1} V ${y + h - 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
+      </g>`;
+  }
+
+  groupSelectionMarkup(comps) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const comp of comps) {
+      const b = componentBounds(comp);
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h);
+    }
+    const m = 12;
+    const x = minX - m;
+    const y = minY - m;
+    const w = maxX - minX + m * 2;
+    const h = maxY - minY + m * 2;
+    const label = `${comps.length} 个元件 · 拖动整体移动`;
+    const labelW = Math.max(132, label.length * 9.2 + 18);
+    const labelY = Math.max(18, y - 19);
+    return `
+      <g class="selection selection-group" pointer-events="none">
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="rgba(18,154,145,0.035)" stroke="${ACCENT}" stroke-width="1.4" stroke-dasharray="6 5"/>
+        <g transform="translate(${x} ${labelY})">
+          <rect x="0" y="-15" width="${labelW}" height="19" rx="5" fill="rgba(18,154,145,0.94)"/>
+          <text x="9" y="-2" class="group-selection-label">${label}</text>
+        </g>
       </g>`;
   }
 
@@ -266,7 +313,7 @@ export class Diagram2D {
 
   componentMarkup(comp, selected) {
     const def = TYPES[comp.type];
-    const sel = selected?.kind === 'component' && selected.id === comp.id;
+    const sel = selectionHasComponent(selected, comp.id);
     const terminalMarkup = getTerminals(comp)
       .map((t) => {
         const pending = this.pending?.c === comp.id && this.pending?.t === t.id;
@@ -639,6 +686,22 @@ export class Diagram2D {
   }
 
   bindEvents() {
+    this.onSpaceDown = (e) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const target = e.target;
+      if (target?.closest?.('input, textarea, select, button, a, [contenteditable="true"]')) return;
+      this.spaceDown = true;
+      e.preventDefault();
+    };
+    this.onSpaceUp = (e) => {
+      if (e.code === 'Space') this.spaceDown = false;
+    };
+    this.onWindowBlur = () => {
+      this.spaceDown = false;
+    };
+    document.addEventListener('keydown', this.onSpaceDown);
+    document.addEventListener('keyup', this.onSpaceUp);
+    window.addEventListener('blur', this.onWindowBlur);
     this.svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     this.svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -747,17 +810,39 @@ export class Diagram2D {
       const comp = this.state.components.find((c) => c.id === compEl.dataset.comp);
       if (!comp) return;
       e.preventDefault();
-      this.options.onSelect?.({ kind: 'component', id: comp.id });
-      const p = this.toBoard(e.clientX, e.clientY);
-      this.drag = {
-        id: comp.id,
-        pointerId: e.pointerId,
-        startX: p.x,
-        startY: p.y,
-        origX: comp.x,
-        origY: comp.y,
-        moved: false,
-      };
+      const selectedIds = selectedComponentIds(this.state.selected);
+      const group = selectedIds.includes(comp.id) && selectedIds.length > 1 ? selectedIds : null;
+      if (group) {
+        const origins = {};
+        for (const id of group) {
+          const item = this.state.components.find((c) => c.id === id);
+          if (item) origins[id] = { x: item.x, y: item.y };
+        }
+        const p = this.toBoard(e.clientX, e.clientY);
+        this.drag = {
+          group,
+          origins,
+          id: comp.id,
+          pointerId: e.pointerId,
+          startX: p.x,
+          startY: p.y,
+          origX: comp.x,
+          origY: comp.y,
+          moved: false,
+        };
+      } else {
+        this.options.onSelect?.({ kind: 'component', id: comp.id });
+        const p = this.toBoard(e.clientX, e.clientY);
+        this.drag = {
+          id: comp.id,
+          pointerId: e.pointerId,
+          startX: p.x,
+          startY: p.y,
+          origX: comp.x,
+          origY: comp.y,
+          moved: false,
+        };
+      }
       try {
         this.svg.setPointerCapture(e.pointerId);
       } catch (_) {}
@@ -772,12 +857,105 @@ export class Diagram2D {
       return;
     }
 
-    this.startPan(e);
+    if (this.mode === 'select' && !this.spaceDown && !e.altKey) {
+      e.preventDefault();
+      this.startMarquee(e);
+    } else {
+      this.startPan(e);
+    }
+  }
+
+  startMarquee(e) {
+    if (this.marquee) return;
+    const p = this.toBoard(e.clientX, e.clientY);
+    this.marquee = {
+      pointerId: e.pointerId,
+      startX: p.x,
+      startY: p.y,
+      endX: p.x,
+      endY: p.y,
+      moved: false,
+    };
+    const overlay = this.svg.querySelector('.overlay-layer');
+    if (overlay) {
+      const rect = document.createElementNS(NS, 'rect');
+      rect.setAttribute('class', 'marquee-rect');
+      rect.setAttribute('x', String(p.x));
+      rect.setAttribute('y', String(p.y));
+      rect.setAttribute('width', '0');
+      rect.setAttribute('height', '0');
+      rect.setAttribute('rx', '4');
+      overlay.appendChild(rect);
+    }
+    try {
+      this.svg.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    this.svg.classList.add('is-marquee');
+    this.options.onHint?.('拖动空白框选多个元件；空格 + 拖动或中键拖动平移画布');
+  }
+
+  updateMarquee(e) {
+    if (!this.marquee) return;
+    const p = this.toBoard(e.clientX, e.clientY);
+    this.marquee.endX = p.x;
+    this.marquee.endY = p.y;
+    if (
+      Math.abs(this.marquee.endX - this.marquee.startX) +
+        Math.abs(this.marquee.endY - this.marquee.startY) >
+      3
+    ) {
+      this.marquee.moved = true;
+    }
+    const rect = this.svg.querySelector('.marquee-rect');
+    if (!rect) return;
+    const x = Math.min(this.marquee.startX, this.marquee.endX);
+    const y = Math.min(this.marquee.startY, this.marquee.endY);
+    rect.setAttribute('x', String(x));
+    rect.setAttribute('y', String(y));
+    rect.setAttribute('width', String(Math.abs(this.marquee.endX - this.marquee.startX)));
+    rect.setAttribute('height', String(Math.abs(this.marquee.endY - this.marquee.startY)));
+  }
+
+  finishMarquee(e) {
+    if (!this.marquee) return;
+    const marquee = this.marquee;
+    this.marquee = null;
+    this.svg.classList.remove('is-marquee');
+    this.svg.querySelector('.marquee-rect')?.remove();
+    try {
+      this.svg.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+    if (!marquee.moved) {
+      this.options.onSelect?.(null);
+      return;
+    }
+    const x1 = Math.min(marquee.startX, marquee.endX);
+    const x2 = Math.max(marquee.startX, marquee.endX);
+    const y1 = Math.min(marquee.startY, marquee.endY);
+    const y2 = Math.max(marquee.startY, marquee.endY);
+    const ids = this.state.components
+      .filter((comp) => {
+        const b = componentBounds(comp);
+        return b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1;
+      })
+      .map((comp) => comp.id);
+    if (ids.length === 0) {
+      this.options.onSelect?.(null);
+    } else if (ids.length === 1) {
+      this.options.onSelect?.({ kind: 'component', id: ids[0] });
+    } else {
+      this.options.onSelect?.({ kind: 'multi', ids });
+      this.options.onHint?.(`已框选 ${ids.length} 个元件 · 拖动任一选中元件可整体移动`);
+    }
   }
 
   onPointerMove(e) {
     const p = this.toBoard(e.clientX, e.clientY);
     this.hoverPoint = p;
+    if (this.marquee) {
+      this.updateMarquee(e);
+      return;
+    }
     if (this.panDrag) {
       const dx = e.clientX - this.panDrag.startX;
       const dy = e.clientY - this.panDrag.startY;
@@ -802,6 +980,18 @@ export class Diagram2D {
       const dy = p.y - this.drag.startY;
       if (Math.abs(dx) + Math.abs(dy) > 2) this.drag.moved = true;
       if (!this.drag.moved) return;
+      if (this.drag.group) {
+        for (const id of this.drag.group) {
+          const item = this.state.components.find((c) => c.id === id);
+          const origin = this.drag.origins[id];
+          if (!item || !origin) continue;
+          item.x = clamp(this.snap(origin.x + dx), 70, BOARD.w - 70);
+          item.y = clamp(this.snap(origin.y + dy), 70, BOARD.h - 70);
+          this.moveComponentVisual(item);
+        }
+        this.setSelection(this.state.selected);
+        return;
+      }
       comp.x = clamp(this.snap(this.drag.origX + dx), 70, BOARD.w - 70);
       comp.y = clamp(this.snap(this.drag.origY + dy), 70, BOARD.h - 70);
       this.moveComponentVisual(comp);
@@ -844,6 +1034,10 @@ export class Diagram2D {
   }
 
   onPointerUp(e) {
+    if (this.marquee) {
+      this.finishMarquee(e);
+      return;
+    }
     if (this.panDrag) {
       const pan = this.panDrag;
       this.panDrag = null;
@@ -870,6 +1064,10 @@ export class Diagram2D {
     } catch (_) {}
     if (!comp) return;
     if (!drag.moved) {
+      if (drag.group) {
+        this.options.onActivateComponent?.(comp.id);
+        return;
+      }
       if (comp.type === 'switch') {
         if (comp.props.switchType === 'spdt') {
           comp.props.position = comp.props.position === 'nc' ? 'no' : 'nc';
@@ -881,8 +1079,19 @@ export class Diagram2D {
       this.options.onActivateComponent?.(comp.id);
       return;
     }
-    comp.x = this.snap(comp.x);
-    comp.y = this.snap(comp.y);
+    if (drag.group) {
+      for (const id of drag.group) {
+        const item = this.state.components.find((c) => c.id === id);
+        if (!item) continue;
+        item.x = clamp(this.snap(item.x), 70, BOARD.w - 70);
+        item.y = clamp(this.snap(item.y), 70, BOARD.h - 70);
+        this.moveComponentVisual(item);
+      }
+      this.setSelection(this.state.selected);
+    } else {
+      comp.x = this.snap(comp.x);
+      comp.y = this.snap(comp.y);
+    }
     this.options.onCommit?.('move');
   }
 

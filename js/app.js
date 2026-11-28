@@ -64,6 +64,20 @@ let relayWasEngaged = false;
 let threeInitFailed = false;
 let defaultSwitchType = 'spst';
 
+function selectedComponentIds(selection = state.selected) {
+  if (!selection) return [];
+  if (selection.kind === 'component' && selection.id) return [selection.id];
+  if (selection.kind === 'multi' && Array.isArray(selection.ids)) {
+    return selection.ids.filter((id) => state.components.some((c) => c.id === id));
+  }
+  return [];
+}
+
+function selectionFor3D(selection = state.selected) {
+  const ids = selectedComponentIds(selection);
+  return ids.length ? { kind: 'component', id: ids[0] } : null;
+}
+
 /* ------------------------------------------------------------------ */
 /* boot                                                                */
 /* ------------------------------------------------------------------ */
@@ -78,7 +92,8 @@ function init() {
       state.selected = selection;
       diagram.setSelection(selection);
       renderInspector();
-      if (lab3d) lab3d.setSelected(selection);
+      if (lab3d) lab3d.setSelected(selectionFor3D(selection));
+      if (selection?.kind === 'multi' && canvasFocus) ensureFocusInspector();
     },
     onCommit: (reason) => commit(reason),
     onLiveChange: () => simulateNow(),
@@ -288,7 +303,7 @@ function commit(reason = 'change') {
   simulateNow(true);
   diagram.render();
   renderInspector();
-  sync3D(state.selected);
+  sync3D();
   if (reason === 'toggle-switch') setToolHint('开关状态已切换');
 }
 
@@ -396,8 +411,33 @@ function duplicateSelected() {
   showToast(`已复制 ${TYPES[src.type].label}`);
 }
 
+function rotateSelection() {
+  const ids = selectedComponentIds();
+  if (!ids.length) return;
+  for (const id of ids) {
+    const comp = state.components.find((c) => c.id === id);
+    if (comp) comp.rot = (Number(comp.rot) + 90) % 360;
+  }
+  commit('rotate');
+  showToast(ids.length > 1 ? `已旋转 ${ids.length} 个元件` : '元件已旋转 90°');
+}
+
 function deleteSelected() {
   if (!state.selected) return;
+  if (state.selected.kind === 'multi') {
+    const ids = new Set(selectedComponentIds());
+    if (!ids.size) return;
+    const beforeWires = state.wires.length;
+    state.components = state.components.filter((c) => !ids.has(c.id));
+    state.wires = state.wires.filter((w) => !ids.has(w.a.c) && !ids.has(w.b.c));
+    const removedWires = beforeWires - state.wires.length;
+    state.selected = null;
+    commit('delete');
+    showToast(
+      `已删除 ${ids.size} 个元件${removedWires ? ` 与 ${removedWires} 条导线` : ''}`,
+    );
+    return;
+  }
   if (state.selected.kind === 'component') deleteComponent(state.selected.id);
   else deleteWire(state.selected.id);
 }
@@ -410,6 +450,10 @@ function deleteComponent(id) {
   state.wires = state.wires.filter((w) => w.a.c !== id && w.b.c !== id);
   const removedWires = before - state.wires.length;
   if (state.selected?.kind === 'component' && state.selected.id === id) state.selected = null;
+  if (state.selected?.kind === 'multi') {
+    const ids = state.selected.ids.filter((item) => item !== id);
+    state.selected = ids.length > 1 ? { kind: 'multi', ids } : ids.length ? { kind: 'component', id: ids[0] } : null;
+  }
   commit('delete');
   showToast(`已移除 ${TYPES[comp.type].label}${removedWires ? ` 与 ${removedWires} 条导线` : ''}`);
 }
@@ -533,6 +577,37 @@ function renderInspector() {
     </div>`;
     return;
   }
+  if (selection.kind === 'multi') {
+    const ids = selectedComponentIds(selection);
+    if (!ids.length) {
+      state.selected = null;
+      return renderInspector();
+    }
+    kind.textContent = 'MULTI';
+    body.innerHTML = `<div class="inspector-hero" style="--item-color:#129a91">
+      <span class="inspector-hero-icon">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/><path d="M9 6h2a3 3 0 0 1 3 3v2" stroke-dasharray="2 2"/></svg>
+      </span>
+      <span class="inspector-hero-copy"><strong>已选择 ${ids.length} 个元件</strong><small>MULTI SELECT</small></span>
+    </div>
+    <div class="control-block">
+      <div class="inline-note">拖动任意一个选中元件，整组会一起移动，导线自动跟随。按 Delete 可删除整组。</div>
+    </div>
+    <div class="inspector-actions">
+      <button class="tiny-btn" data-action="rotate-multi" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 7.5A6 6 0 1 0 16 12M15.5 7.5V3.8M15.5 7.5h-3.7"/></svg>
+        全部旋转 90°
+      </button>
+      <button class="tiny-btn danger" data-action="delete-multi" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M7.2 6V4.2h5.6V6M5.7 6l.7 10h7.2l.7-10"/></svg>
+        删除所选
+      </button>
+    </div>`;
+    $('[data-action="rotate-multi"]', body)?.addEventListener('click', rotateSelection);
+    $('[data-action="delete-multi"]', body)?.addEventListener('click', deleteSelected);
+    return;
+  }
+
   if (selection.kind === 'wire') {
     kind.textContent = 'WIRE';
     const wire = state.wires.find((w) => w.id === selection.id);
@@ -1134,6 +1209,12 @@ function updateTip() {
     formula.textContent = '添加元件 → 接线 → 点击元件调节参数';
     return;
   }
+  if (state.selected?.kind === 'multi') {
+    const count = selectedComponentIds().length;
+    tip.textContent = `已框选 ${count} 个元件。拖动任意一个选中元件，整个电路会一起移动。`;
+    formula.textContent = '框选 → 拖动任一选中元件 → 整体移动';
+    return;
+  }
   const selected = state.selected?.kind === 'component' ? state.components.find((c) => c.id === state.selected.id) : null;
   if (sim?.shortCircuit) {
     tip.textContent = '电流异常增大，可能发生了电源短路。请立即断开开关并检查接线。';
@@ -1231,7 +1312,7 @@ async function ensure3D() {
         state.selected = selection;
         diagram.setSelection(selection);
         renderInspector();
-        lab3d?.setSelected(selection);
+        lab3d?.setSelected(selectionFor3D(selection));
       },
       onError: (message) => {
         threeInitFailed = true;
@@ -1248,7 +1329,7 @@ async function ensure3D() {
     lab3d.setState(state, true);
     lab3d.setSimulation(sim);
     lab3d.setLabelsVisible(labelsOn);
-    lab3d.setSelected(state.selected);
+    lab3d.setSelected(selectionFor3D());
   } catch (err) {
     console.error(err);
     threeInitFailed = true;
@@ -1289,7 +1370,7 @@ function sync3D(force = false) {
   if (!lab3d || currentView !== '3d') return;
   lab3d.setState(state, force);
   lab3d.setSimulation(sim);
-  lab3d.setSelected(state.selected);
+  lab3d.setSelected(selectionFor3D());
 }
 
 /* ------------------------------------------------------------------ */
@@ -1348,7 +1429,7 @@ function setCanvasFocus(on) {
   setToolHint(
     canvasFocus
       ? '大画布模式 · 点击元件即可调节参数，按 F 退出'
-      : '拖动元件开始搭建电路',
+      : '拖动空白框选多个元件；空格 + 拖动平移画布',
   );
   requestAnimationFrame(() => {
     diagram?.applyView();
@@ -1408,7 +1489,7 @@ function setView(view, { silent = false } = {}) {
       if (!instance || currentView !== '3d') return;
       instance.setState(state);
       instance.setSimulation(sim);
-      instance.setSelected(state.selected);
+      instance.setSelected(selectionFor3D());
       requestAnimationFrame(() => {
         instance.show();
         instance.resize();
@@ -1417,7 +1498,7 @@ function setView(view, { silent = false } = {}) {
     setToolHint('拖动旋转 · 滚轮缩放 · 点击元件选择');
   } else {
     lab3d?.hide();
-    setToolHint('拖动元件开始搭建电路');
+    setToolHint('拖动空白框选多个元件；空格 + 拖动平移画布');
     diagram?.render();
   }
   if (!silent) {
@@ -1452,7 +1533,7 @@ function bindChrome() {
   });
   $('#zoomFit').addEventListener('click', () => {
     diagram.resetView();
-    setToolHint('已适应画布 · 滚轮缩放 / 拖动空白平移');
+    setToolHint('已适应画布 · 拖动空白框选 / 空格 + 拖动平移');
   });
   $('#plotterBtn').addEventListener('click', () => plotter?.toggle());
   $('#hudPlotter').addEventListener('click', () => plotter?.toggle());
@@ -1509,7 +1590,7 @@ function setTool(tool, silent = false, render = true) {
         ? '点击第一个接线柱，再点画布添加转角，最后点目标接线柱'
         : tool === 'delete'
           ? '删除模式：直接点击元件或导线，无需先选中'
-          : '拖动元件开始搭建电路',
+          : '拖动空白框选多个元件；空格 + 拖动平移画布',
     );
     if (tool === 'delete') showToast('删除模式：直接点击元件或导线，无需先选中');
   }
@@ -1766,14 +1847,7 @@ function bindKeyboard() {
     else if (key === 'w' || key === '2') setTool('wire');
     else if (key === 'd' || key === '3') setTool('delete');
     else if (key === 'r') {
-      if (state.selected?.kind === 'component') {
-        const comp = state.components.find((c) => c.id === state.selected.id);
-        if (comp) {
-          comp.rot = (Number(comp.rot) + 90) % 360;
-          commit('rotate');
-          showToast('元件已旋转 90°');
-        }
-      }
+      if (selectedComponentIds().length) rotateSelection();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (state.selected) {
         e.preventDefault();

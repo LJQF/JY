@@ -1189,6 +1189,26 @@ body[data-view="3d"] .tool-3d {
   opacity: 1;
 }
 
+.selection-group .group-selection-label {
+  fill: #f8f3e7;
+  font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.marquee-rect {
+  fill: rgba(18, 154, 145, 0.08);
+  stroke: #129a91;
+  stroke-width: 1.2;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+.circuit-board.is-marquee {
+  cursor: crosshair;
+}
+
 .component.is-overload .comp-symbol {
   filter: drop-shadow(0 0 5px rgba(214, 63, 47, 0.45));
 }
