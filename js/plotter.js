@@ -24,7 +24,7 @@ const COLORS = [
 ];
 const MAX_SERIES = 12;
 const SAMPLE_INTERVAL = 50;
-const MAX_AGE = 68;
+const MAX_AGE = 180;
 
 export class Plotter {
   constructor(options) {
@@ -42,6 +42,8 @@ export class Plotter {
     this.expandBtn = options.expandBtn;
     this.closeBtn = options.closeBtn;
     this.liveLabel = options.liveLabel;
+    this.xAxisSelect = options.xAxisSelect;
+    this.xHint = options.xHint;
 
     this.components = [];
     this.series = [];
@@ -53,6 +55,8 @@ export class Plotter {
     this.openState = false;
     this.expanded = false;
     this.lastLegendKey = '';
+    this.xKey = 'time';
+    this.merged = false;
     this.ro = null;
 
     this.bindControls();
@@ -67,13 +71,17 @@ export class Plotter {
     this.components = components;
     if (reset) {
       this.series = [];
+      this.xKey = 'time';
+      this.merged = false;
       this.clearData(false);
     }
     const ids = new Set(components.map((c) => c.id));
     this.series = this.series.filter((key) => ids.has(key.split('|')[0]));
+    this.buildXOptions();
     this.buildPicker();
     this.buildLegend();
     this.updateCount();
+    this.updateCoordButtons();
     if (this.openState && this.series.length === 0) this.ensureDefaults();
     if (this.openState) requestAnimationFrame(() => this.render());
   }
@@ -83,6 +91,8 @@ export class Plotter {
     this.openState = true;
     this.panel.classList.add('is-open');
     this.panel.setAttribute('aria-hidden', 'false');
+    this.buildXOptions();
+    this.updateCoordButtons();
     if (this.series.length === 0) this.ensureDefaults();
     this.lastTick = performance.now();
     requestAnimationFrame(() => this.render());
@@ -202,6 +212,7 @@ export class Plotter {
   }
 
   seriesInfo(key) {
+    if (!key || key === 'time') return null;
     const [id, metric] = key.split('|');
     const comp = this.components.find((c) => c.id === id);
     if (!comp || !METRICS[metric]) return null;
@@ -217,6 +228,70 @@ export class Plotter {
     };
   }
 
+  buildXOptions() {
+    const select = this.xAxisSelect;
+    if (!select) return;
+    const ids = new Set(this.components.map((c) => c.id));
+    if (this.xKey !== 'time' && !ids.has(this.xKey.split('|')[0])) this.xKey = 'time';
+    const blocks = ['<option value="time">时间 t / s</option>'];
+    for (const comp of this.components) {
+      const name = this.displayName(comp);
+      blocks.push(`<optgroup label="${escapeHtml(name)}">`);
+      for (const metric of METRIC_ORDER) {
+        const key = `${comp.id}|${metric}`;
+        blocks.push(
+          `<option value="${key}">${METRICS[metric].label} ${metric} / ${METRICS[metric].unit}</option>`,
+        );
+      }
+      blocks.push('</optgroup>');
+    }
+    select.innerHTML = blocks.join('');
+    select.value = this.xKey;
+    this.updateXHint();
+  }
+
+  updateXHint() {
+    if (this.windowSelect) this.windowSelect.disabled = this.xKey !== 'time';
+    if (!this.xHint) return;
+    if (this.xKey === 'time') {
+      this.xHint.textContent = '时间 / s';
+      this.panel.classList.remove('is-xy');
+      return;
+    }
+    const info = this.seriesInfo(this.xKey);
+    if (!info) {
+      this.xKey = 'time';
+      if (this.xAxisSelect) this.xAxisSelect.value = 'time';
+      this.updateXHint();
+      return;
+    }
+    this.xHint.textContent = `${info.label} · ${info.metricLabel} / ${info.unit}`;
+    this.panel.classList.add('is-xy');
+  }
+
+  updateCoordButtons() {
+    if (!this.panel) return;
+    for (const btn of this.panel.querySelectorAll('[data-coord]')) {
+      btn.classList.toggle('is-active', btn.dataset.coord === (this.merged ? 'merged' : 'lanes'));
+    }
+  }
+
+  setXAxis(key, { autoMerge = true } = {}) {
+    this.xKey = key && (key === 'time' || this.seriesInfo(key)) ? key : 'time';
+    if (autoMerge && this.xKey !== 'time') this.merged = true;
+    if (this.xAxisSelect) this.xAxisSelect.value = this.xKey;
+    this.updateXHint();
+    this.updateCoordButtons();
+    this.buildPicker();
+    if (this.openState) this.render();
+  }
+
+  setCoordMode(mode) {
+    this.merged = mode === 'merged';
+    this.updateCoordButtons();
+    if (this.openState) this.render();
+  }
+
   buildPicker() {
     if (!this.components.length) {
       this.picker.innerHTML = '<div class="plot-picker-empty">先添加元件，再选择要绘制的物理量。</div>';
@@ -229,8 +304,10 @@ export class Plotter {
         const metrics = METRIC_ORDER.map((metric) => {
           const key = `${comp.id}|${metric}`;
           const active = this.series.includes(key);
+          const isX = key === this.xKey;
           const color = this.colorFor(key);
-          return `<button type="button" class="plot-metric ${active ? 'is-active' : ''}" data-series-key="${key}" style="--series-color:${color}" title="${METRICS[metric].label} ${METRICS[metric].unit}" aria-pressed="${active}">${metric}</button>`;
+          const title = `${METRICS[metric].label} ${METRICS[metric].unit}${isX ? ' · 当前 X 轴' : ''}`;
+          return `<button type="button" class="plot-metric ${active ? 'is-active' : ''} ${isX ? 'is-x-axis' : ''}" data-series-key="${key}" style="--series-color:${color}" title="${title}" aria-pressed="${active}">${metric}</button>`;
         }).join('');
         return `<div class="plot-comp-row">
           <span class="plot-comp-dot" style="background:${def.accent}"></span>
@@ -316,13 +393,21 @@ export class Plotter {
   applyPreset(preset) {
     if (preset === 'clear') {
       this.series = [];
-    } else if (preset === 'bulb') {
+    } else if (preset === 'bulb' || preset === 'bulb-ui' || preset === 'bulb-up') {
       const bulb = this.components.find((c) => c.type === 'bulb');
       if (!bulb) {
         this.options.onToast?.('当前电路中没有小灯泡');
         return;
       }
-      this.addKeys([`${bulb.id}|U`, `${bulb.id}|I`]);
+      if (preset === 'bulb') {
+        this.addKeys([`${bulb.id}|U`, `${bulb.id}|I`]);
+      } else {
+        this.series = [`${bulb.id}|${preset === 'bulb-ui' ? 'I' : 'P'}`];
+        this.xKey = `${bulb.id}|U`;
+        this.merged = true;
+        this.buildXOptions();
+        this.updateCoordButtons();
+      }
     } else if (preset === 'power') {
       const keys = this.components.map((c) => `${c.id}|P`);
       this.addKeys(keys);
@@ -349,6 +434,10 @@ export class Plotter {
       const chip = e.target.closest('[data-remove-series]');
       if (chip) this.toggleSeries(chip.dataset.removeSeries);
     });
+    this.xAxisSelect?.addEventListener('change', () => this.setXAxis(this.xAxisSelect.value));
+    for (const btn of this.panel.querySelectorAll('[data-coord]')) {
+      btn.addEventListener('click', () => this.setCoordMode(btn.dataset.coord));
+    }
     this.pauseBtn?.addEventListener('click', () => this.togglePause());
     this.clearBtn?.addEventListener('click', () => this.clearData(true));
     this.windowSelect?.addEventListener('change', () => this.setWindow(this.windowSelect.value));
@@ -385,118 +474,125 @@ export class Plotter {
     }
     this.empty.hidden = true;
 
+    const xInfo = this.xKey === 'time' ? null : this.seriesInfo(this.xKey);
+    if (this.xKey !== 'time' && !xInfo) {
+      this.xKey = 'time';
+      if (this.xAxisSelect) this.xAxisSelect.value = 'time';
+      this.updateXHint();
+    }
+
     const groups = METRIC_ORDER.map((metric) => ({
       metric,
       ...METRICS[metric],
       series: infos.filter((s) => s.metric === metric),
     })).filter((g) => g.series.length);
-
-    const pad = { left: 48, right: 16, top: 10, bottom: 23 };
-    const plotW = W - pad.left - pad.right;
-    const plotH = H - pad.top - pad.bottom;
-    if (plotW < 30 || plotH < 40 || !groups.length) return;
-
-    const visibleSpan = Math.min(this.windowSec, Math.max(5, this.time));
-    const xMax = Math.max(1, this.time);
-    const xMin = Math.max(0, xMax - visibleSpan);
-    const span = xMax - xMin;
-    const x = (t) => pad.left + ((t - xMin) / (span || 1)) * plotW;
-
-    // 背景
-    ctx.fillStyle = 'rgba(4, 13, 19, 0.35)';
-    roundRectPath(ctx, 0, 0, W, H, 8);
-    ctx.fill();
-
-    // 时间网格
-    ctx.strokeStyle = 'rgba(151, 188, 190, 0.1)';
-    ctx.lineWidth = 1;
-    ctx.font = '9px "Cascadia Mono", "Consolas", monospace';
-    ctx.fillStyle = '#5f747a';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    for (let i = 0; i <= 4; i++) {
-      const gx = pad.left + (i / 4) * plotW;
-      ctx.beginPath();
-      ctx.moveTo(gx, pad.top);
-      ctx.lineTo(gx, pad.top + plotH);
-      ctx.stroke();
-      const t = xMin + (i / 4) * span;
-      ctx.fillText(formatTimeLabel(t, span), gx, H - 6);
+    if (!groups.length) {
+      this.empty.hidden = false;
+      return;
     }
 
-    const gap = 7;
-    const laneH = (plotH - gap * (groups.length - 1)) / groups.length;
-    const latest = this.samples[this.samples.length - 1];
-    let laneTop = pad.top;
+    const pointMap = new Map();
+    for (const info of infos) pointMap.set(info.key, []);
+    for (const sample of this.samples) {
+      let xv = sample.t;
+      if (xInfo) {
+        xv = sample.data?.[xInfo.id]?.[xInfo.metric];
+      }
+      if (!Number.isFinite(xv)) continue;
+      for (const info of infos) {
+        const yv = sample.data?.[info.id]?.[info.metric];
+        if (!Number.isFinite(yv)) continue;
+        pointMap.get(info.key).push({ x: xv, y: yv });
+      }
+    }
 
-    groups.forEach((group, gi) => {
-      const top = laneTop;
-      const bottom = top + laneH;
-      laneTop += laneH + gap;
-      const visible = this.samples.filter((s) => s.t >= xMin - 0.08);
-
-      let maxValue = 0;
-      for (const s of visible) {
-        for (const info of group.series) {
-          const v = s.data?.[info.id]?.[info.metric];
-          if (Number.isFinite(v)) maxValue = Math.max(maxValue, v);
+    let xMin;
+    let xMax;
+    let span;
+    if (xInfo) {
+      const xs = [];
+      for (const info of infos) {
+        for (const p of pointMap.get(info.key)) xs.push(p.x);
+      }
+      if (!xs.length) {
+        xMin = 0;
+        xMax = 1;
+      } else {
+        let lo = Math.min(...xs);
+        let hi = Math.max(...xs);
+        if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+          xMin = 0;
+          xMax = 1;
+        } else if (hi - lo < 1e-9) {
+          const p = Math.max(0.05, Math.abs(hi) * 0.12);
+          xMin = Math.max(0, lo - p);
+          xMax = hi + p;
+        } else {
+          const p = (hi - lo) * 0.07;
+          xMin = lo - p;
+          xMax = hi + p;
+          if (lo >= 0) xMin = Math.max(0, xMin);
         }
+      }
+    } else {
+      span = Math.min(this.windowSec, Math.max(5, this.time));
+      xMax = Math.max(1, this.time);
+      xMin = Math.max(0, xMax - span);
+      for (const info of infos) {
+        pointMap.set(
+          info.key,
+          pointMap.get(info.key).filter((p) => p.x >= xMin - 0.08 && p.x <= xMax + 0.08),
+        );
+      }
+    }
+    span = xMax - xMin || 1;
+
+    const unitCount = groups.length;
+    const pad = {
+      left: 48,
+      right: this.merged ? 16 + Math.max(0, unitCount - 1) * 38 : 16,
+      top: 10,
+      bottom: 23,
+    };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+    if (plotW < 30 || plotH < 40) return;
+    const plotRight = pad.left + plotW;
+    const plotBottom = pad.top + plotH;
+    const mapX = (value) => pad.left + ((value - xMin) / span) * plotW;
+
+    for (const group of groups) {
+      let maxValue = 0;
+      for (const info of group.series) {
+        for (const p of pointMap.get(info.key)) maxValue = Math.max(maxValue, p.y);
       }
       let max = maxValue * 1.16;
       if (!Number.isFinite(max) || max <= 0.00001) {
         max = group.unit === 'A' ? 0.1 : group.unit === 'W' ? 1 : 1;
       }
-      max = niceCeil(max);
+      group.max = niceCeil(max);
+    }
 
-      // 轨道背景
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.012)';
-      ctx.fillRect(pad.left, top, plotW, laneH);
+    const latest = this.samples[this.samples.length - 1];
 
-      // 横向刻度
-      ctx.textAlign = 'right';
-      for (let i = 0; i <= 2; i++) {
-        const ratio = i / 2;
-        const gy = bottom - ratio * laneH;
-        ctx.strokeStyle = i === 0 ? 'rgba(151, 188, 190, 0.18)' : 'rgba(151, 188, 190, 0.075)';
-        ctx.beginPath();
-        ctx.moveTo(pad.left, gy);
-        ctx.lineTo(pad.left + plotW, gy);
-        ctx.stroke();
-        ctx.fillStyle = '#5c7178';
-        ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
-        ctx.fillText(formatAxis(max * ratio, group.unit), pad.left - 7, gy + 3);
-      }
+    ctx.fillStyle = 'rgba(4, 13, 19, 0.35)';
+    roundRectPath(ctx, 0, 0, W, H, 8);
+    ctx.fill();
 
-      // 轨道标题
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#8ba1a5';
-      ctx.font = '600 8.5px "Microsoft YaHei", "Segoe UI", sans-serif';
-      ctx.fillText(group.title, pad.left + 6, top + 10);
-      if (group.series.length === 1) {
-        const info = group.series[0];
-        const v = latest?.data?.[info.id]?.[info.metric];
-        if (v !== undefined) {
-          ctx.fillStyle = info.color;
-          ctx.textAlign = 'right';
-          ctx.fillText(`${formatValue(v, info.unit)} ${info.unit}`, pad.left + plotW - 6, top + 10);
-        }
-      }
-
-      // 曲线
+    const drawSeries = (info, top, bottom, max) => {
+      const points = pointMap.get(info.key);
+      if (!points.length) return;
+      const mapped = points.map((p) => [
+        mapX(p.x),
+        bottom - (p.y / (max || 1)) * (bottom - top),
+      ]);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(pad.left, top, plotW, laneH);
+      ctx.rect(pad.left, top, plotW, bottom - top);
       ctx.clip();
-      for (const info of group.series) {
-        const points = [];
-        for (const s of visible) {
-          const v = s.data?.[info.id]?.[info.metric];
-          if (!Number.isFinite(v)) continue;
-          points.push([x(s.t), bottom - (v / max) * laneH]);
-        }
-        if (points.length < 2) continue;
+      if (mapped.length > 1) {
         ctx.beginPath();
-        points.forEach(([px, py], i) => {
+        mapped.forEach(([px, py], i) => {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
@@ -508,27 +604,161 @@ export class Plotter {
         ctx.shadowBlur = 5;
         ctx.stroke();
         ctx.shadowBlur = 0;
-        const last = points[points.length - 1];
+      }
+      const last = mapped[mapped.length - 1];
+      ctx.beginPath();
+      ctx.arc(last[0], last[1], 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = info.color;
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const drawXGrid = () => {
+      ctx.strokeStyle = 'rgba(151, 188, 190, 0.1)';
+      ctx.lineWidth = 1;
+      ctx.font = '9px "Cascadia Mono", "Consolas", monospace';
+      ctx.fillStyle = '#5f747a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      for (let i = 0; i <= 4; i++) {
+        const gx = pad.left + (i / 4) * plotW;
         ctx.beginPath();
-        ctx.arc(last[0], last[1], 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = info.color;
-        ctx.fill();
+        ctx.moveTo(gx, pad.top);
+        ctx.lineTo(gx, plotBottom);
+        ctx.stroke();
+        const value = xMin + (i / 4) * span;
+        const label = xInfo
+          ? formatAxis(value, xInfo.unit)
+          : formatTimeLabel(value, span);
+        ctx.fillText(label, gx, H - 6);
+      }
+    };
+
+    if (this.merged) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.01)';
+      ctx.fillRect(pad.left, pad.top, plotW, plotH);
+
+      const primary = groups[0];
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= 2; i++) {
+        const ratio = i / 2;
+        const gy = plotBottom - ratio * plotH;
+        ctx.strokeStyle = i === 0 ? 'rgba(151, 188, 190, 0.18)' : 'rgba(151, 188, 190, 0.07)';
+        ctx.beginPath();
+        ctx.moveTo(pad.left, gy);
+        ctx.lineTo(plotRight, gy);
+        ctx.stroke();
+        ctx.fillStyle = '#5c7178';
+        ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
+        ctx.fillText(formatAxis(primary.max * ratio, primary.unit), pad.left - 7, gy + 3);
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotW, plotH);
+      ctx.clip();
+      for (const group of groups) {
+        for (const info of group.series) drawSeries(info, pad.top, plotBottom, group.max);
       }
       ctx.restore();
-    });
 
-    // 当前时刻标线
-    if (this.time >= xMin && this.time <= xMax) {
-      const nowX = x(this.time);
-      ctx.strokeStyle = 'rgba(89, 229, 214, 0.35)';
-      ctx.setLineDash([2, 4]);
-      ctx.beginPath();
-      ctx.moveTo(nowX, pad.top);
-      ctx.lineTo(nowX, pad.top + plotH);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.textAlign = 'left';
+      ctx.font = '600 8.5px "Microsoft YaHei", "Segoe UI", sans-serif';
+      ctx.fillStyle = primary.series[0].color;
+      ctx.fillText(primary.title, pad.left + 6, pad.top + 10);
+
+      for (let i = 1; i < groups.length; i++) {
+        const group = groups[i];
+        const axisX = plotRight + 8 + (i - 1) * 38;
+        ctx.strokeStyle = 'rgba(151, 188, 190, 0.12)';
+        ctx.beginPath();
+        ctx.moveTo(plotRight + (i - 1) * 38, pad.top);
+        ctx.lineTo(plotRight + (i - 1) * 38, plotBottom);
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = group.series[0].color;
+        ctx.font = '600 8px "Microsoft YaHei", "Segoe UI", sans-serif';
+        ctx.fillText(group.title, axisX, pad.top + 10);
+        ctx.textAlign = 'left';
+        ctx.font = '7.5px "Cascadia Mono", "Consolas", monospace';
+        for (let j = 0; j <= 2; j++) {
+          const ratio = j / 2;
+          const gy = plotBottom - ratio * plotH;
+          ctx.fillStyle = 'rgba(125, 145, 150, 0.8)';
+          ctx.fillText(formatAxis(group.max * ratio, group.unit), axisX, gy + 3);
+        }
+      }
+
+      if (!xInfo) {
+        const nowX = mapX(this.time);
+        ctx.strokeStyle = 'rgba(89, 229, 214, 0.35)';
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(nowX, pad.top);
+        ctx.lineTo(nowX, plotBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else {
+      const gap = 7;
+      const laneH = (plotH - gap * (groups.length - 1)) / groups.length;
+      let laneTop = pad.top;
+      groups.forEach((group) => {
+        const top = laneTop;
+        const bottom = top + laneH;
+        laneTop += laneH + gap;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.012)';
+        ctx.fillRect(pad.left, top, plotW, laneH);
+
+        ctx.textAlign = 'right';
+        for (let i = 0; i <= 2; i++) {
+          const ratio = i / 2;
+          const gy = bottom - ratio * laneH;
+          ctx.strokeStyle = i === 0 ? 'rgba(151, 188, 190, 0.18)' : 'rgba(151, 188, 190, 0.075)';
+          ctx.beginPath();
+          ctx.moveTo(pad.left, gy);
+          ctx.lineTo(plotRight, gy);
+          ctx.stroke();
+          ctx.fillStyle = '#5c7178';
+          ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
+          ctx.fillText(formatAxis(group.max * ratio, group.unit), pad.left - 7, gy + 3);
+        }
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#8ba1a5';
+        ctx.font = '600 8.5px "Microsoft YaHei", "Segoe UI", sans-serif';
+        ctx.fillText(group.title, pad.left + 6, top + 10);
+        if (group.series.length === 1) {
+          const info = group.series[0];
+          const v = latest?.data?.[info.id]?.[info.metric];
+          if (v !== undefined) {
+            ctx.fillStyle = info.color;
+            ctx.textAlign = 'right';
+            ctx.fillText(
+              `${formatValue(v, info.unit)} ${info.unit}`,
+              plotRight - 6,
+              top + 10,
+            );
+          }
+        }
+
+        for (const info of group.series) drawSeries(info, top, bottom, group.max);
+      });
+
+      if (!xInfo) {
+        const nowX = mapX(this.time);
+        ctx.strokeStyle = 'rgba(89, 229, 214, 0.35)';
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(nowX, pad.top);
+        ctx.lineTo(nowX, plotBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
 
+    drawXGrid();
   }
 
   destroy() {
@@ -581,6 +811,15 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, rr);
   ctx.arcTo(x, y, x + w, y, rr);
   ctx.closePath();
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 function cssEscape(value) {

@@ -935,6 +935,8 @@ function initPlotter() {
     expandBtn: $('#plotExpand'),
     closeBtn: $('#plotClose'),
     liveLabel: $('#plotLive'),
+    xAxisSelect: $('#plotXAxis'),
+    xHint: $('#plotXHint'),
     getComponents: () => state.components,
     getSim: () => sim,
     onToast: (message) => showToast(message),

@@ -309,11 +309,26 @@
                   <div class="plot-picker-scroll" id="seriesPicker"></div>
                   <div class="plot-presets">
                     <button type="button" data-plot-preset="bulb">灯泡 U/I</button>
+                    <button type="button" data-plot-preset="bulb-ui">灯泡 U–I</button>
+                    <button type="button" data-plot-preset="bulb-up">灯泡 U–P</button>
                     <button type="button" data-plot-preset="power">全部功率</button>
                     <button type="button" data-plot-preset="clear">清空选择</button>
                   </div>
                 </aside>
                 <div class="plotter-chart">
+                  <div class="plot-axis-settings">
+                    <label class="plot-x-select">
+                      <span>X 轴</span>
+                      <select id="plotXAxis" aria-label="选择 X 轴物理量">
+                        <option value="time">时间 t / s</option>
+                      </select>
+                    </label>
+                    <div class="plot-coord-toggle" role="group" aria-label="曲线坐标系">
+                      <button type="button" data-coord="lanes" class="is-active">分轨</button>
+                      <button type="button" data-coord="merged">同轴</button>
+                    </div>
+                    <span class="plot-x-hint" id="plotXHint">时间 / s</span>
+                  </div>
                   <div class="plot-legend" id="plotLegend"></div>
                   <div class="plot-canvas-wrap">
                     <canvas id="plotCanvas" aria-label="实时电压电流功率曲线"></canvas>
@@ -419,7 +434,7 @@
           <div class="help-item">
             <span class="help-index">03</span>
             <h3>读取与绘制</h3>
-            <p>右侧面板实时计算电压、电流和功率；打开「实时曲线」，可选择任意元件的 U / I / P 绘制走势。</p>
+            <p>右侧面板实时计算电压、电流和功率；打开「实时曲线」，可选择任意元件的 U / I / P。X 轴可选时间或其他物理量，支持分轨与同轴两种坐标系。</p>
           </div>
           <div class="help-item">
             <span class="help-index">04</span>
