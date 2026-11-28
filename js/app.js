@@ -350,7 +350,7 @@ function startDcTransformerPulse(previousSim) {
       return;
     }
     try {
-      sim = pulseSolver.step(state.components, state.wires, 0.005);
+      sim = pulseSolver.step(state.components, state.wires, 0.001);
     } catch (err) {
       console.error(err);
       stopDcTransformerPulse();
@@ -374,7 +374,7 @@ function startDcTransformerPulse(previousSim) {
       simulateNow(true);
       setToolHint('拖动空白框选多个元件；空格 + 拖动平移画布');
     }
-  }, 5);
+  }, 1);
 }
 
 function stopDcTransformerPulse() {
@@ -556,7 +556,7 @@ function simulateNow(force = false) {
   if (hasTransientComponents()) {
     if (!transientSolver) transientSolver = new TransientSolver();
     try {
-      sim = transientSolver.step(state.components, state.wires, 0.005);
+      sim = transientSolver.step(state.components, state.wires, 0.001);
     } catch (err) {
       console.error(err);
       sim = null;
@@ -598,7 +598,7 @@ function ensureTransientLoop() {
     }
     if (!transientSolver) transientSolver = new TransientSolver();
     try {
-      sim = transientSolver.step(state.components, state.wires, 0.005);
+      sim = transientSolver.step(state.components, state.wires, 0.001);
     } catch (err) {
       console.error(err);
       stopTransientLoop();
@@ -609,7 +609,7 @@ function ensureTransientLoop() {
       transientLastApply = now;
       applySimulation();
     }
-  }, 5);
+  }, 1);
 }
 
 function stopTransientLoop() {
@@ -832,13 +832,13 @@ function controlsFor(comp) {
         </div>
         <div class="control-label" style="margin-top:14px"><span>频率</span><b>${formatNumber(f, 1)} Hz</b></div>
         <div class="max-r-field">
-          <input type="number" data-number-prop="frequency" min="0.5" max="10" step="0.1" value="${f}" aria-label="交流频率" />
+          <input type="number" data-number-prop="frequency" min="0.5" max="100" step="0.1" value="${f}" aria-label="交流频率" />
           <span>Hz</span>
         </div>
         <div class="segmented" data-quick="frequency">
-          ${[1, 2, 5, 10].map((x) => `<button type="button" class="${x === f ? 'is-active' : ''}" data-value="${x}">${x} Hz</button>`).join('')}
+          ${[1, 10, 50, 100].map((x) => `<button type="button" class="${x === f ? 'is-active' : ''}" data-value="${x}">${x} Hz</button>`).join('')}
         </div>
-        <div class="inline-note">低频交流演示（0.5–10 Hz），方便在实时曲线中观察波形。变压器次级会随交流电压感应。</div>
+        <div class="inline-note">交流演示频率 0.5–100 Hz；频率越高，时域采样越密。变压器次级会随交流电压感应。</div>
       </div>`;
     }
     case 'battery': {

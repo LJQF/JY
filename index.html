@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      if (location.hostname === 'lab.local' || location.protocol === 'file:') {
+        document.documentElement.classList.add('is-local-app');
+      }
+    </script>
     <meta
       name="description"
       content="电学实验室：可拖拽接线的 2D 电路图与 3D 实物实验台，支持电池、交流电源、电压表、电流表、滑动变阻器、小灯泡、开关、电磁继电器、变压器与电铃。"
@@ -67,6 +72,10 @@
             <span class="engine-dot"></span>
             <span id="engineText">仿真就绪</span>
           </span>
+          <a class="download-btn" id="downloadAppBtn" href="downloads/ElectricityLab-Desktop.zip" download="电学实验室-本地版.zip" title="下载 Windows 本地软件">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9M6.5 9 10 12.5 13.5 9M4 15.5h12"/></svg>
+            <span>下载本地版</span>
+          </a>
           <button class="icon-btn" id="fullscreenBtn" type="button" title="整个实验室全屏 (Shift+F)" aria-label="整个实验室全屏">
             <svg class="expand-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" /></svg>
             <svg class="collapse-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4H3M17 7h-4V3M13 17v-4h4M3 13h4v4" /></svg>
