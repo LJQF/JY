@@ -1713,7 +1713,7 @@ body[data-view="3d"] .tool-3d {
   right: 0;
   bottom: 0;
   z-index: 15;
-  height: clamp(240px, 42%, 380px);
+  height: clamp(260px, 44%, 400px);
   display: flex;
   flex-direction: column;
   border-top: 1px solid rgba(89, 229, 214, 0.18);
@@ -2124,6 +2124,59 @@ body[data-view="3d"] .tool-3d {
 
 .plot-metric.is-x-axis.is-active {
   border-color: var(--series-color);
+}
+
+.plot-analysis {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 9px;
+  max-height: 70px;
+  overflow-y: auto;
+  margin: 0 1px 5px;
+  padding: 5px 8px;
+  border: 1px solid rgba(89, 229, 214, 0.12);
+  border-radius: 6px;
+  background: rgba(89, 229, 214, 0.035);
+  scrollbar-width: thin;
+}
+
+.plot-analysis[hidden] {
+  display: none;
+}
+
+.plot-analysis-head {
+  flex: 1 0 100%;
+  color: #72d8cc;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.plot-analysis-item {
+  display: inline-flex;
+  flex: 1 1 330px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: #c3d2cf;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.plot-analysis-item i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.plot-analysis-item b {
+  color: #e2d9c5;
+  font-weight: 600;
 }
 
 .plot-legend {

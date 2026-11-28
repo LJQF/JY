@@ -1,6 +1,7 @@
 /* 实时曲线绘制：记录每个元件的 U / I / P，并提供多量纲分轨折线图 */
 
 import { TYPES } from './components.js';
+import { simulate } from './solver.js';
 
 const METRICS = {
   U: { label: '电压', unit: 'V', title: '电压 / V' },
@@ -26,6 +27,8 @@ const COLORS = [
 const MAX_SERIES = 12;
 const SAMPLE_INTERVAL = 50;
 const MAX_AGE = 180;
+const SWEEP_POINTS = 61;
+const SWEEP_INFINITY = 1e9;
 
 export class Plotter {
   constructor(options) {
@@ -35,6 +38,7 @@ export class Plotter {
     this.ctx = this.canvas.getContext('2d');
     this.picker = options.picker;
     this.legend = options.legend;
+    this.analysisEl = options.analysis;
     this.empty = options.empty;
     this.countEl = options.countEl;
     this.pauseBtn = options.pauseBtn;
@@ -59,6 +63,8 @@ export class Plotter {
     this.xKey = 'time';
     this.merged = false;
     this.ro = null;
+    this.sweepCache = null;
+    this.lastAnalysisHtml = '';
 
     this.bindControls();
     this.ro = new ResizeObserver(() => {
@@ -240,6 +246,149 @@ export class Plotter {
     };
   }
 
+  circuitSignature(xInfo, infos) {
+    const circuit = this.options.getCircuit?.();
+    if (!circuit) return '';
+    const components = circuit.components.map((comp) => {
+      const props = { ...comp.props };
+      if (comp.id === xInfo.id) delete props.value;
+      return [comp.id, comp.type, props, comp._relayState, comp._switchState];
+    });
+    const wires = circuit.wires.map((wire) => [
+      wire.a?.c,
+      wire.a?.t,
+      wire.b?.c,
+      wire.b?.t,
+      wire.via || null,
+    ]);
+    return JSON.stringify({
+      x: xInfo.id,
+      series: infos.map((info) => info.key),
+      components,
+      wires,
+    });
+  }
+
+  computeRheostatSweep(xInfo, infos) {
+    const circuit = this.options.getCircuit?.();
+    if (!circuit) return null;
+    const target = circuit.components.find((comp) => comp.id === xInfo.id);
+    if (!target) return null;
+
+    const maxR = Math.max(1, Number(target.props.maxR) || 20);
+    const key = `${this.circuitSignature(xInfo, infos)}|${maxR}`;
+    if (this.sweepCache?.key === key) return this.sweepCache;
+
+    const pointMap = new Map(infos.map((info) => [info.key, []]));
+    const stats = new Map(
+      infos.map((info) => [
+        info.key,
+        { min: Infinity, max: -Infinity, minX: null, maxX: null, posInf: false, negInf: false, count: 0 },
+      ]),
+    );
+
+    for (let i = 0; i < SWEEP_POINTS; i++) {
+      const r = (maxR * i) / (SWEEP_POINTS - 1);
+      const components = circuit.components.map((comp) => {
+        const props = { ...comp.props };
+        if (comp.id === xInfo.id) props.value = r;
+        return { ...comp, props };
+      });
+      let result;
+      try {
+        result = simulate(components, circuit.wires);
+      } catch (_) {
+        continue;
+      }
+      for (const info of infos) {
+        const datum = result.byId?.[info.id];
+        if (!datum) continue;
+        const raw = Number(datum[info.metric.toLowerCase()]);
+        const stat = stats.get(info.key);
+        if (!Number.isFinite(raw)) {
+          if (raw === Infinity) stat.posInf = true;
+          else if (raw === -Infinity) stat.negInf = true;
+          continue;
+        }
+        if (Math.abs(raw) > SWEEP_INFINITY) {
+          if (raw > 0) stat.posInf = true;
+          else stat.negInf = true;
+          continue;
+        }
+        let y = Math.abs(raw);
+        if (r === 0 && info.id === xInfo.id && info.metric === 'P') y = 0;
+        pointMap.get(info.key).push({ x: r, y });
+        if (y < stat.min) {
+          stat.min = y;
+          stat.minX = r;
+        }
+        if (y > stat.max) {
+          stat.max = y;
+          stat.maxX = r;
+        }
+        stat.count++;
+      }
+    }
+
+    const analysis = infos.map((info) => {
+      const stat = stats.get(info.key);
+      return {
+        key: info.key,
+        label: info.label,
+        metricLabel: info.metricLabel,
+        unit: info.unit,
+        color: info.color,
+        min: stat.negInf ? -Infinity : stat.count ? stat.min : stat.posInf ? Infinity : null,
+        max: stat.posInf ? Infinity : stat.count ? stat.max : stat.negInf ? -Infinity : null,
+        minX: stat.minX,
+        maxX: stat.maxX,
+      };
+    });
+
+    this.sweepCache = { key, maxR, pointMap, analysis, points: SWEEP_POINTS };
+    return this.sweepCache;
+  }
+
+  updateAnalysis(sweep) {
+    if (!this.analysisEl) return;
+    let layoutChanged = false;
+    if (!sweep) {
+      if (!this.analysisEl.hidden) {
+        this.analysisEl.hidden = true;
+        this.analysisEl.innerHTML = '';
+        this.lastAnalysisHtml = '';
+        layoutChanged = true;
+      }
+      if (layoutChanged) requestAnimationFrame(() => this.openState && this.render());
+      return;
+    }
+    const valueText = (value, unit) => {
+      if (value === Infinity) return '+∞';
+      if (value === -Infinity) return '-∞';
+      if (value == null) return '—';
+      return `${formatValue(value, unit)} ${unit}`;
+    };
+    const atText = (value, point) =>
+      Number.isFinite(value) && Number.isFinite(point) ? ` @ ${formatAxis(point, 'Ω')} Ω` : '';
+    const items = sweep.analysis
+      .map(
+        (item) =>
+          `<span class="plot-analysis-item"><i style="background:${item.color}"></i>${escapeHtml(item.label)} ${escapeHtml(item.metricLabel)} <b>最大 ${valueText(item.max, item.unit)}${atText(item.max, item.maxX)}</b> · 最小 ${valueText(item.min, item.unit)}${atText(item.min, item.minX)}</span>`,
+      )
+      .join('');
+    const html = `<span class="plot-analysis-head">自动扫描 R 0–${Math.round(sweep.maxR)} Ω · ${sweep.points} 点</span>${items}`;
+    if (html !== this.lastAnalysisHtml) {
+      this.analysisEl.innerHTML = html;
+      this.lastAnalysisHtml = html;
+      layoutChanged = true;
+    }
+    if (this.analysisEl.hidden) {
+      this.analysisEl.hidden = false;
+      layoutChanged = true;
+    }
+    if (layoutChanged) requestAnimationFrame(() => this.openState && this.render());
+  }
+
   buildXOptions() {
     const select = this.xAxisSelect;
     if (!select) return;
@@ -278,7 +427,7 @@ export class Plotter {
       this.updateXHint();
       return;
     }
-    this.xHint.textContent = `${info.label} · ${info.metricLabel} / ${info.unit}`;
+    this.xHint.textContent = `${info.label} · ${info.metricLabel} / ${info.unit}${info.metric === 'R' ? ' · 自动扫描' : ''}`;
     this.panel.classList.add('is-xy');
   }
 
@@ -295,7 +444,9 @@ export class Plotter {
     if (this.xAxisSelect) this.xAxisSelect.value = this.xKey;
     this.updateXHint();
     this.updateCoordButtons();
-    this.buildPicker();
+    for (const btn of this.picker.querySelectorAll('[data-series-key]')) {
+      btn.classList.toggle('is-x-axis', btn.dataset.seriesKey === this.xKey);
+    }
     if (this.openState) this.render();
   }
 
@@ -482,6 +633,7 @@ export class Plotter {
     const infos = this.series.map((key) => this.seriesInfo(key)).filter(Boolean);
     this.updateLegendValues();
     if (!infos.length) {
+      this.updateAnalysis(null);
       this.empty.hidden = false;
       return;
     }
@@ -500,22 +652,30 @@ export class Plotter {
       series: infos.filter((s) => s.metric === metric),
     })).filter((g) => g.series.length);
     if (!groups.length) {
+      this.updateAnalysis(null);
       this.empty.hidden = false;
       return;
     }
 
+    const autoSweep = xInfo && xInfo.metric === 'R' ? this.computeRheostatSweep(xInfo, infos) : null;
+    this.updateAnalysis(autoSweep);
+
     const pointMap = new Map();
     for (const info of infos) pointMap.set(info.key, []);
-    for (const sample of this.samples) {
-      let xv = sample.t;
-      if (xInfo) {
-        xv = sample.data?.[xInfo.id]?.[xInfo.metric];
-      }
-      if (!Number.isFinite(xv)) continue;
-      for (const info of infos) {
-        const yv = sample.data?.[info.id]?.[info.metric];
-        if (!Number.isFinite(yv)) continue;
-        pointMap.get(info.key).push({ x: xv, y: yv });
+    if (autoSweep) {
+      for (const info of infos) pointMap.set(info.key, autoSweep.pointMap.get(info.key) || []);
+    } else {
+      for (const sample of this.samples) {
+        let xv = sample.t;
+        if (xInfo) {
+          xv = sample.data?.[xInfo.id]?.[xInfo.metric];
+        }
+        if (!Number.isFinite(xv)) continue;
+        for (const info of infos) {
+          const yv = sample.data?.[info.id]?.[info.metric];
+          if (!Number.isFinite(yv)) continue;
+          pointMap.get(info.key).push({ x: xv, y: yv });
+        }
       }
     }
 
@@ -564,14 +724,16 @@ export class Plotter {
     const pad = {
       left: 48,
       right: this.merged ? 16 + Math.max(0, unitCount - 1) * 38 : 16,
-      top: 10,
-      bottom: 23,
+      top: 6,
+      bottom: 28,
     };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
-    if (plotW < 30 || plotH < 40) return;
+    if (plotW < 30 || plotH < 24) return;
     const plotRight = pad.left + plotW;
     const plotBottom = pad.top + plotH;
+    const xTickCount = plotW > 760 ? 6 : 4;
+    const yTickCount = plotH > 260 ? 4 : 2;
     const mapX = (value) => pad.left + ((value - xMin) / span) * plotW;
 
     for (const group of groups) {
@@ -592,7 +754,7 @@ export class Plotter {
     roundRectPath(ctx, 0, 0, W, H, 8);
     ctx.fill();
 
-    const drawSeries = (info, top, bottom, max) => {
+    const drawSeries = (info, top, bottom, max, smooth = false) => {
       const points = pointMap.get(info.key);
       if (!points.length) return;
       const mapped = points.map((p) => [
@@ -605,10 +767,21 @@ export class Plotter {
       ctx.clip();
       if (mapped.length > 1) {
         ctx.beginPath();
-        mapped.forEach(([px, py], i) => {
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        });
+        if (smooth && mapped.length > 2) {
+          ctx.moveTo(mapped[0][0], mapped[0][1]);
+          for (let i = 1; i < mapped.length - 1; i++) {
+            const [px, py] = mapped[i];
+            const [nx, ny] = mapped[i + 1];
+            ctx.quadraticCurveTo(px, py, (px + nx) / 2, (py + ny) / 2);
+          }
+          const last = mapped[mapped.length - 1];
+          ctx.lineTo(last[0], last[1]);
+        } else {
+          mapped.forEach(([px, py], i) => {
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+        }
         ctx.strokeStyle = info.color;
         ctx.lineWidth = 1.9;
         ctx.lineJoin = 'round';
@@ -633,18 +806,26 @@ export class Plotter {
       ctx.fillStyle = '#5f747a';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
-      for (let i = 0; i <= 4; i++) {
-        const gx = pad.left + (i / 4) * plotW;
+      for (let i = 0; i <= xTickCount; i++) {
+        const gx = pad.left + (i / xTickCount) * plotW;
         ctx.beginPath();
         ctx.moveTo(gx, pad.top);
         ctx.lineTo(gx, plotBottom);
         ctx.stroke();
-        const value = xMin + (i / 4) * span;
+        const value = xMin + (i / xTickCount) * span;
         const label = xInfo
           ? formatAxis(value, xInfo.unit)
           : formatTimeLabel(value, span);
-        ctx.fillText(label, gx, H - 6);
+        ctx.fillText(label, gx, H - 15);
       }
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#788d91';
+      ctx.font = '7.5px "Microsoft YaHei", "Segoe UI", sans-serif';
+      ctx.fillText(
+        xInfo ? `${xInfo.metricLabel} / ${xInfo.unit}` : '时间 / s',
+        pad.left + plotW / 2,
+        H - 3,
+      );
     };
 
     if (this.merged) {
@@ -653,8 +834,8 @@ export class Plotter {
 
       const primary = groups[0];
       ctx.textAlign = 'right';
-      for (let i = 0; i <= 2; i++) {
-        const ratio = i / 2;
+      for (let i = 0; i <= yTickCount; i++) {
+        const ratio = i / yTickCount;
         const gy = plotBottom - ratio * plotH;
         ctx.strokeStyle = i === 0 ? 'rgba(151, 188, 190, 0.18)' : 'rgba(151, 188, 190, 0.07)';
         ctx.beginPath();
@@ -671,7 +852,7 @@ export class Plotter {
       ctx.rect(pad.left, pad.top, plotW, plotH);
       ctx.clip();
       for (const group of groups) {
-        for (const info of group.series) drawSeries(info, pad.top, plotBottom, group.max);
+        for (const info of group.series) drawSeries(info, pad.top, plotBottom, group.max, !!autoSweep);
       }
       ctx.restore();
 
@@ -694,8 +875,8 @@ export class Plotter {
         ctx.fillText(group.title, axisX, pad.top + 10);
         ctx.textAlign = 'left';
         ctx.font = '7.5px "Cascadia Mono", "Consolas", monospace';
-        for (let j = 0; j <= 2; j++) {
-          const ratio = j / 2;
+        for (let j = 0; j <= yTickCount; j++) {
+          const ratio = j / yTickCount;
           const gy = plotBottom - ratio * plotH;
           ctx.fillStyle = 'rgba(125, 145, 150, 0.8)';
           ctx.fillText(formatAxis(group.max * ratio, group.unit), axisX, gy + 3);
@@ -724,9 +905,10 @@ export class Plotter {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.012)';
         ctx.fillRect(pad.left, top, plotW, laneH);
 
+        const laneTicks = laneH > 145 ? 4 : 2;
         ctx.textAlign = 'right';
-        for (let i = 0; i <= 2; i++) {
-          const ratio = i / 2;
+        for (let i = 0; i <= laneTicks; i++) {
+          const ratio = i / laneTicks;
           const gy = bottom - ratio * laneH;
           ctx.strokeStyle = i === 0 ? 'rgba(151, 188, 190, 0.18)' : 'rgba(151, 188, 190, 0.075)';
           ctx.beginPath();
@@ -756,7 +938,7 @@ export class Plotter {
           }
         }
 
-        for (const info of group.series) drawSeries(info, top, bottom, group.max);
+        for (const info of group.series) drawSeries(info, top, bottom, group.max, !!autoSweep);
       });
 
       if (!xInfo) {

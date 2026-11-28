@@ -335,6 +335,7 @@
                     </div>
                     <span class="plot-x-hint" id="plotXHint">时间 / s</span>
                   </div>
+                  <div class="plot-analysis" id="plotAnalysis" hidden></div>
                   <div class="plot-legend" id="plotLegend"></div>
                   <div class="plot-canvas-wrap">
                     <canvas id="plotCanvas" aria-label="实时电压电流功率曲线"></canvas>
@@ -440,7 +441,7 @@
           <div class="help-item">
             <span class="help-index">03</span>
             <h3>读取与绘制</h3>
-            <p>右侧面板实时计算电压、电流和功率；打开「实时曲线」，可选择任意元件的 U / I / P。X 轴可选时间、其他物理量或滑动变阻器接入电阻 R，支持分轨与同轴两种坐标系。</p>
+            <p>右侧面板实时计算电压、电流和功率；打开「实时曲线」，可选择任意元件的 U / I / P。X 轴选滑动变阻器接入电阻 R 时会自动扫描并绘制平滑曲线，同时标出最大值、最小值。放大后会显示更细的刻度和单位。</p>
           </div>
           <div class="help-item">
             <span class="help-index">04</span>

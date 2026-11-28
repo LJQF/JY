@@ -1302,6 +1302,7 @@ function initPlotter() {
     canvas: $('#plotCanvas'),
     picker: $('#seriesPicker'),
     legend: $('#plotLegend'),
+    analysis: $('#plotAnalysis'),
     empty: $('#plotEmpty'),
     countEl: $('#seriesCount'),
     pauseBtn: $('#plotPause'),
@@ -1313,6 +1314,7 @@ function initPlotter() {
     xAxisSelect: $('#plotXAxis'),
     xHint: $('#plotXHint'),
     getComponents: () => state.components,
+    getCircuit: () => ({ components: state.components, wires: state.wires }),
     getSim: () => sim,
     onToast: (message) => showToast(message),
     onOpenChange: (open) => {
