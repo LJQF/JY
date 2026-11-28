@@ -103,24 +103,23 @@ kbd {
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.5;
+  opacity: 0.55;
 }
 
 .orb-a {
-  width: 480px;
-  height: 480px;
-  top: -280px;
-  left: 16%;
-  background: rgba(31, 157, 150, 0.24);
+  width: 620px;
+  height: 620px;
+  top: -330px;
+  left: 12%;
+  background: radial-gradient(circle, rgba(31, 157, 150, 0.24), transparent 68%);
 }
 
 .orb-b {
-  width: 440px;
-  height: 440px;
-  right: -200px;
-  bottom: -240px;
-  background: rgba(209, 127, 41, 0.14);
+  width: 560px;
+  height: 560px;
+  right: -240px;
+  bottom: -280px;
+  background: radial-gradient(circle, rgba(209, 127, 41, 0.15), transparent 68%);
 }
 
 .ambient-grid {
@@ -1066,7 +1065,6 @@ body[data-view="3d"] .tool-3d {
   user-select: none;
   cursor: default;
   z-index: 1;
-  filter: drop-shadow(0 22px 38px rgba(0, 0, 0, 0.38)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
 }
 
 #circuitBoard.is-dragover {
@@ -1104,6 +1102,10 @@ body[data-view="3d"] .tool-3d {
 #circuitBoard.is-panning,
 #circuitBoard.is-panning * {
   cursor: grabbing !important;
+}
+
+#circuitBoard.is-dragging .selection {
+  display: none;
 }
 
 .zoom-cluster {
@@ -1288,6 +1290,7 @@ body[data-view="3d"] .tool-3d {
 }
 
 .wire.is-selected .wire-base {
+  stroke: #129a91;
   stroke-width: 4.2;
 }
 
@@ -1443,23 +1446,6 @@ body[data-view="3d"] .tool-3d {
   transition: opacity 0.2s ease;
 }
 
-.component.is-on .led-glow {
-  animation: ledBreathe 1.6s ease-in-out infinite;
-}
-
-@keyframes ledBreathe {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 4px currentColor);
-  }
-  50% {
-    filter: drop-shadow(0 0 13px currentColor);
-  }
-}
-
-.component.is-on .comp-symbol {
-  filter: drop-shadow(0 0 5px rgba(111, 209, 255, 0.2));
-}
 
 .bell-wave {
   opacity: 0;
@@ -3753,4 +3739,16 @@ body.canvas-focus .drawer-close {
   .plot-x-hint {
     display: none;
   }
+}
+
+/* Performance: 大面积半透明面板不再使用实时背景模糊，保留原有配色和层级 */
+.topbar,
+.panel,
+.zoom-cluster,
+.three-help,
+.plotter-panel,
+.modal-backdrop,
+.focus-hud {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

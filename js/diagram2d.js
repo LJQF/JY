@@ -50,11 +50,35 @@ export class Diagram2D {
     this.updateDynamic();
   }
 
-  setMode(mode) {
+  setMode(mode, render = true) {
     this.mode = mode;
     this.pending = null;
     this.svg.dataset.mode = mode;
-    this.render();
+    if (render) this.render();
+  }
+
+  setSelection(selection) {
+    if (!this.state) return;
+    this.state.selected = selection;
+    for (const el of this.svg.querySelectorAll('.component')) {
+      el.classList.toggle(
+        'is-selected',
+        selection?.kind === 'component' && el.dataset.comp === selection.id,
+      );
+    }
+    for (const el of this.svg.querySelectorAll('.wire')) {
+      el.classList.toggle(
+        'is-selected',
+        selection?.kind === 'wire' && el.dataset.wire === selection.id,
+      );
+    }
+    const overlay = this.svg.querySelector('.overlay-layer');
+    if (!overlay) return;
+    overlay.querySelector('.selection')?.remove();
+    if (selection?.kind === 'component') {
+      const comp = this.state.components.find((c) => c.id === selection.id);
+      if (comp) overlay.insertAdjacentHTML('afterbegin', this.selectionMarkup(comp));
+    }
   }
 
   render() {
@@ -108,9 +132,6 @@ export class Diagram2D {
         <stop offset="0%" stop-color="#63d9ff" stop-opacity="0.16"/>
         <stop offset="100%" stop-color="#63d9ff" stop-opacity="0"/>
       </radialGradient>
-      <filter id="softShadow" x="-30%" y="-30%" width="160%" height="180%">
-        <feDropShadow dx="0" dy="2.2" stdDeviation="2.4" flood-color="#584b33" flood-opacity="0.18"/>
-      </filter>
       <filter id="glowSoft" x="-80%" y="-80%" width="260%" height="260%">
         <feGaussianBlur stdDeviation="3.2" result="b"/>
         <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
@@ -197,7 +218,7 @@ export class Diagram2D {
     if (!path) return '';
     const sel = selected?.kind === 'wire' && selected.id === wire.id;
     const active = !!this.sim?.active;
-    return `<g class="wire ${sel ? 'is-selected' : ''}" data-wire="${wire.id}">
+    return `<g class="wire ${sel ? 'is-selected' : ''}" data-wire="${wire.id}" data-a="${wire.a.c}" data-b="${wire.b.c}">
       <path d="${path}" class="wire-halo" fill="none" stroke="#fffdf7" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="${path}" class="wire-base" fill="none" stroke="${sel ? ACCENT : '#33414d'}" stroke-width="${sel ? 3.8 : 3}" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="${path}" class="wire-flow" fill="none" stroke="#e9a534" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13" opacity="${active ? 0.9 : 0}" style="--flow-duration:${this.flowDuration()}s"/>
@@ -259,7 +280,7 @@ export class Diagram2D {
       .join('');
     return `<g class="component type-${comp.type} ${sel ? 'is-selected' : ''}" data-comp="${comp.id}" transform="translate(${comp.x} ${comp.y}) rotate(${comp.rot})">
       <rect class="comp-hit" x="${-def.w / 2 - 8}" y="${-def.h / 2 - 8}" width="${def.w + 16}" height="${def.h + 16}" rx="14" fill="transparent"/>
-      <g class="comp-symbol" filter="url(#softShadow)">
+      <g class="comp-symbol">
         ${this.symbolMarkup(comp)}
       </g>
       ${terminalMarkup}
@@ -783,8 +804,7 @@ export class Diagram2D {
       if (!this.drag.moved) return;
       comp.x = clamp(this.snap(this.drag.origX + dx), 70, BOARD.w - 70);
       comp.y = clamp(this.snap(this.drag.origY + dy), 70, BOARD.h - 70);
-      this.render();
-      this.options.onLiveChange?.();
+      this.moveComponentVisual(comp);
       return;
     }
     if (this.pending) {
@@ -800,6 +820,26 @@ export class Diagram2D {
           }
         }
       }
+    }
+  }
+
+  moveComponentVisual(comp) {
+    const compEl = this.svg.querySelector(`[data-comp="${cssEscape(comp.id)}"]`);
+    if (compEl) {
+      compEl.setAttribute('transform', `translate(${comp.x} ${comp.y}) rotate(${comp.rot})`);
+    }
+    const bounds = componentBounds(comp);
+    const label = this.svg.querySelector(`[data-label="${cssEscape(comp.id)}"]`);
+    if (label) {
+      label.setAttribute('transform', `translate(${comp.x} ${bounds.y + bounds.h + 22})`);
+    }
+    for (const wireEl of this.svg.querySelectorAll('.wire')) {
+      if (wireEl.dataset.a !== comp.id && wireEl.dataset.b !== comp.id) continue;
+      const wire = this.state.wires.find((w) => w.id === wireEl.dataset.wire);
+      if (!wire) continue;
+      const d = this.wirePath(wire);
+      if (!d) continue;
+      for (const path of wireEl.querySelectorAll('path')) path.setAttribute('d', d);
     }
   }
 
@@ -837,14 +877,12 @@ export class Diagram2D {
           comp.props.closed = !comp.props.closed;
         }
         this.options.onCommit?.('toggle-switch');
-        this.render();
       }
       return;
     }
     comp.x = this.snap(comp.x);
     comp.y = this.snap(comp.y);
     this.options.onCommit?.('move');
-    this.render();
   }
 
   handleTerminal(compId, termId) {
@@ -884,7 +922,6 @@ export class Diagram2D {
     const via = Array.isArray(a.via) && a.via.length ? a.via.map((p) => ({ x: p.x, y: p.y })) : null;
     this.state.wires.push({ id: uid('w'), a: { c: a.c, t: a.t }, b, via });
     this.options.onCommit?.('wire');
-    this.render();
   }
 
   addWaypoint(point) {

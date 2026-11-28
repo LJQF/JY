@@ -42,7 +42,7 @@ export class Lab3D {
     try {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: true,
+        antialias: (window.devicePixelRatio || 1) < 2,
         alpha: true,
         powerPreference: 'high-performance',
       });
@@ -50,9 +50,9 @@ export class Lab3D {
       this.options.onError?.('当前浏览器无法启用 WebGL');
       return;
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -90,7 +90,7 @@ export class Lab3D {
     const key = new THREE.DirectionalLight(0xfff1d4, 3.4);
     key.position.set(6.5, 10.5, 7.5);
     key.castShadow = true;
-    key.shadow.mapSize.set(1536, 1536);
+    key.shadow.mapSize.set(1024, 1024);
     key.shadow.camera.left = -8;
     key.shadow.camera.right = 8;
     key.shadow.camera.top = 7;
@@ -495,7 +495,7 @@ export class Lab3D {
     const geo = new THREE.TubeGeometry(curve, Math.max(30, Math.floor(dist * 16)), 0.026, 7, false);
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.44, metalness: 0.08 });
     const tube = new THREE.Mesh(geo, mat);
-    tube.castShadow = true;
+    tube.castShadow = false;
     tube.receiveShadow = true;
     group.add(tube);
 
@@ -508,14 +508,14 @@ export class Lab3D {
         new THREE.MeshStandardMaterial({ color: endColor, roughness: 0.32, metalness: 0.2 }),
       );
       plug.position.set(p.x, p.y + 0.02, p.z);
-      plug.castShadow = true;
+      plug.castShadow = false;
       group.add(plug);
       const cap = new THREE.Mesh(
         new THREE.CylinderGeometry(0.055, 0.055, 0.022, 16),
         new THREE.MeshStandardMaterial({ color: endColor, roughness: 0.3, metalness: 0.3 }),
       );
       cap.position.set(p.x, p.y + 0.078, p.z);
-      cap.castShadow = true;
+      cap.castShadow = false;
       group.add(cap);
     }
     return group;

@@ -37,7 +37,7 @@ let redoStack = [];
 let lastSnapshot = snapshot();
 let toastTimer = 0;
 let stageToastTimer = 0;
-let simRaf = 0;
+let simTimer = 0;
 let currentView = '2d';
 let labelsOn = true;
 let soundEnabled = true;
@@ -59,7 +59,7 @@ function init() {
   diagram = new Diagram2D(svg, {
     onSelect: (selection) => {
       state.selected = selection;
-      diagram.render();
+      diagram.setSelection(selection);
       renderInspector();
       if (lab3d) lab3d.setSelected(selection);
     },
@@ -225,6 +225,10 @@ function commit(reason = 'change') {
     redoStack = [];
     lastSnapshot = current;
   }
+  if (simTimer) {
+    clearTimeout(simTimer);
+    simTimer = 0;
+  }
   persist();
   updateMeta();
   updateHistoryButtons();
@@ -313,8 +317,8 @@ function addComponent(type, x, y, props = {}) {
   state.components.push(comp);
   state.selected = { kind: 'component', id };
   state.mode = 'select';
-  diagram.setMode('select');
-  setTool('select', true);
+  diagram.setMode('select', false);
+  setTool('select', true, false);
   commit('add');
   diagram.focusComponent(id);
   showToast(`已添加 ${TYPES[type].label}`);
@@ -389,11 +393,12 @@ function simulateNow(force = false) {
 }
 
 function queueSimulation() {
-  if (simRaf) return;
-  simRaf = requestAnimationFrame(() => {
-    simRaf = 0;
+  if (simTimer) return;
+  // 用短定时器合并滑块的高频 input 事件；比每帧求解更稳定
+  simTimer = setTimeout(() => {
+    simTimer = 0;
     simulateNow();
-  });
+  }, 16);
 }
 
 function updateReadings() {
@@ -752,9 +757,7 @@ function bindInspector(comp) {
           btn.classList.toggle('is-active', Number(btn.dataset.value) === Number(range.value));
         }
       }
-      simulateNow();
-      sync3D();
-      persist();
+      queueSimulation();
     });
     range.addEventListener('change', () => commit('adjust'));
   }
@@ -1142,7 +1145,7 @@ async function ensure3D() {
       onComponentClick: (id) => handle3DComponentClick(id),
       onSelect: (selection) => {
         state.selected = selection;
-        diagram.render();
+        diagram.setSelection(selection);
         renderInspector();
         lab3d?.setSelected(selection);
       },
@@ -1401,10 +1404,10 @@ function bindChrome() {
   });
 }
 
-function setTool(tool, silent = false) {
+function setTool(tool, silent = false, render = true) {
   if (!['select', 'wire', 'delete'].includes(tool)) return;
   state.mode = tool;
-  diagram.setMode(tool);
+  diagram.setMode(tool, render);
   for (const btn of $$('[data-tool]')) btn.classList.toggle('is-active', btn.dataset.tool === tool);
   if (!silent) {
     setToolHint(
@@ -1432,9 +1435,9 @@ function loadExample(id, reset = false) {
   redoStack = [];
   lastSnapshot = snapshot();
   diagram.setState(state);
-  diagram.setMode('select');
+  diagram.setMode('select', false);
   diagram.resetView();
-  setTool('select', true);
+  setTool('select', true, false);
   if (lab3d && currentView === '3d') lab3d.setState(state, true);
   plotter?.setComponents(state.components, { reset: true });
   updateMeta();

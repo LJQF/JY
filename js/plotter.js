@@ -64,7 +64,7 @@ export class Plotter {
       if (this.openState) this.render();
     });
     this.ro.observe(this.canvas);
-    this.timer = setInterval(() => this.tick(), SAMPLE_INTERVAL);
+    this.timer = null;
   }
 
   setComponents(components, { reset = false } = {}) {
@@ -95,6 +95,7 @@ export class Plotter {
     this.updateCoordButtons();
     if (this.series.length === 0) this.ensureDefaults();
     this.lastTick = performance.now();
+    if (!this.timer) this.timer = setInterval(() => this.tick(), SAMPLE_INTERVAL);
     requestAnimationFrame(() => this.render());
     this.options.onOpenChange?.(true);
   }
@@ -102,6 +103,8 @@ export class Plotter {
   close() {
     if (!this.openState) return;
     this.openState = false;
+    clearInterval(this.timer);
+    this.timer = null;
     this.panel.classList.remove('is-open');
     this.panel.setAttribute('aria-hidden', 'true');
     this.options.onOpenChange?.(false);
@@ -132,6 +135,11 @@ export class Plotter {
   }
 
   tick() {
+    // 面板关闭时不采样，避免后台持续分配样本和占用主线程
+    if (!this.openState) {
+      this.lastTick = performance.now();
+      return;
+    }
     const nowMs = performance.now();
     if (this.paused) {
       this.lastTick = nowMs;
