@@ -10,6 +10,7 @@ import {
   makeComponent,
 } from './components.js';
 import { simulate } from './solver.js';
+import { TransientSolver } from './transient.js';
 import { Diagram2D } from './diagram2d.js';
 import { Plotter } from './plotter.js';
 
@@ -63,6 +64,18 @@ let lastDing = 0;
 let relayWasEngaged = false;
 let threeInitFailed = false;
 let defaultSwitchType = 'spst';
+let transientSolver = null;
+let transientTimer = null;
+let transientLastApply = 0;
+let pulseSolver = null;
+let pulseTimer = null;
+let pulseLastApply = 0;
+let pulsePeakVs = 0;
+let pulseToastShown = false;
+
+function hasTransientComponents() {
+  return state.components.some((c) => c.type === 'acSource');
+}
 
 function selectedComponentIds(selection = state.selected) {
   if (!selection) return [];
@@ -164,7 +177,7 @@ function loadState() {
 }
 
 function isUnmodifiedExample(parsed) {
-  if (!['series', 'measure', 'relay', 'transformer'].includes(parsed.id)) return false;
+  if (!['series', 'measure', 'relay', 'transformer', 'ac'].includes(parsed.id)) return false;
   if (parsed.edited) return false;
   if (needsExampleLayoutRefresh(parsed)) return true;
 
@@ -287,6 +300,7 @@ function applySnapshot(raw, keepSelection = true) {
 }
 
 function commit(reason = 'change') {
+  const previousSim = sim;
   state.edited = true;
   const current = snapshot();
   if (current !== lastSnapshot) {
@@ -307,7 +321,71 @@ function commit(reason = 'change') {
   diagram.render();
   renderInspector();
   sync3D();
-  if (reason === 'toggle-switch') setToolHint('开关状态已切换');
+  if (reason === 'toggle-switch') {
+    setToolHint('开关状态已切换');
+    startDcTransformerPulse(previousSim);
+  }
+}
+
+function startDcTransformerPulse(previousSim) {
+  if (hasTransientComponents()) return;
+  const transformers = state.components.filter((c) => c.type === 'transformer');
+  if (!transformers.length) return;
+  stopDcTransformerPulse();
+  pulseSolver = new TransientSolver();
+  pulseSolver.key = pulseSolver.circuitKey(state.components, state.wires);
+  pulseSolver.time = 0;
+  pulseSolver.prevCurrents.clear();
+  for (const tr of transformers) {
+    const old = previousSim?.byId?.[tr.id];
+    pulseSolver.prevCurrents.set(tr.id, { i1: Math.abs(old?.ip || 0), i2: 0 });
+  }
+  const started = performance.now();
+  pulseLastApply = 0;
+  pulsePeakVs = 0;
+  pulseToastShown = false;
+  pulseTimer = setInterval(() => {
+    if (!state.components.some((c) => c.type === 'transformer')) {
+      stopDcTransformerPulse();
+      return;
+    }
+    try {
+      sim = pulseSolver.step(state.components, state.wires, 0.005);
+    } catch (err) {
+      console.error(err);
+      stopDcTransformerPulse();
+      return;
+    }
+    const now = performance.now();
+    for (const tr of transformers) {
+      pulsePeakVs = Math.max(pulsePeakVs, Math.abs(sim.byId?.[tr.id]?.vs || 0));
+    }
+    if (!pulseToastShown && now - started > 70) {
+      pulseToastShown = true;
+      showToast(`直流通断瞬态：变压器次级感应约 ${formatNumber(pulsePeakVs, 2)} V`);
+      setToolHint('直流通断瞬间 · 变压器次级出现感应脉冲');
+    }
+    if (now - pulseLastApply >= 30) {
+      pulseLastApply = now;
+      applySimulation();
+    }
+    if (now - started > 360) {
+      stopDcTransformerPulse();
+      simulateNow(true);
+      setToolHint('拖动空白框选多个元件；空格 + 拖动平移画布');
+    }
+  }, 5);
+}
+
+function stopDcTransformerPulse() {
+  if (pulseTimer) {
+    clearInterval(pulseTimer);
+    pulseTimer = null;
+  }
+  pulseSolver = null;
+  pulseLastApply = 0;
+  pulsePeakVs = 0;
+  pulseToastShown = false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -475,6 +553,22 @@ function deleteWire(id) {
 /* ------------------------------------------------------------------ */
 
 function simulateNow(force = false) {
+  if (hasTransientComponents()) {
+    if (!transientSolver) transientSolver = new TransientSolver();
+    try {
+      sim = transientSolver.step(state.components, state.wires, 0.005);
+    } catch (err) {
+      console.error(err);
+      sim = null;
+      showToast('时域求解出现异常，请检查接线');
+    }
+    if (sim) applySimulation();
+    ensureTransientLoop();
+    if (force) updateTip();
+    return;
+  }
+  stopTransientLoop();
+  transientSolver = null;
   try {
     sim = simulate(state.components, state.wires);
   } catch (err) {
@@ -482,13 +576,48 @@ function simulateNow(force = false) {
     sim = null;
     showToast('电路求解出现异常，请检查接线');
   }
-  if (sim) {
-    diagram.setSimulation(sim);
-    if (lab3d && currentView === '3d') lab3d.setSimulation(sim);
-    updateReadings();
-    updateInspectorLive();
-  }
+  if (sim) applySimulation();
   if (force) updateTip();
+}
+
+function applySimulation() {
+  if (!sim) return;
+  diagram.setSimulation(sim);
+  if (lab3d && currentView === '3d') lab3d.setSimulation(sim);
+  updateReadings();
+  updateInspectorLive();
+}
+
+function ensureTransientLoop() {
+  if (transientTimer) return;
+  transientLastApply = 0;
+  transientTimer = setInterval(() => {
+    if (!hasTransientComponents()) {
+      stopTransientLoop();
+      return;
+    }
+    if (!transientSolver) transientSolver = new TransientSolver();
+    try {
+      sim = transientSolver.step(state.components, state.wires, 0.005);
+    } catch (err) {
+      console.error(err);
+      stopTransientLoop();
+      return;
+    }
+    const now = performance.now();
+    if (now - transientLastApply >= 33) {
+      transientLastApply = now;
+      applySimulation();
+    }
+  }, 5);
+}
+
+function stopTransientLoop() {
+  if (transientTimer) {
+    clearInterval(transientTimer);
+    transientTimer = null;
+  }
+  transientLastApply = 0;
 }
 
 function queueSimulation() {
@@ -547,7 +676,7 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = ['series', 'measure', 'relay', 'transformer'].indexOf(state.id);
+  const index = ['series', 'measure', 'relay', 'transformer', 'ac'].indexOf(state.id);
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
   const resetLabel = $('#resetExampleLabel');
   if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
@@ -679,12 +808,39 @@ function renderInspector() {
 
 function propDisplay(prop) {
   if (prop === 'voltage') return { unit: 'V', digits: 1 };
+  if (prop === 'frequency') return { unit: 'Hz', digits: 1 };
   if (prop === 'ratio') return { unit: '', digits: 1 };
   return { unit: 'Ω', digits: prop === 'value' ? 0 : 0 };
 }
 
 function controlsFor(comp) {
   switch (comp.type) {
+    case 'acSource': {
+      const v = Number(comp.props.voltage) || 6;
+      const f = Number(comp.props.frequency) || 2;
+      return `<div class="control-block">
+        <div class="control-label"><span>交流峰值电压</span><b id="insPropLabel">${formatNumber(v, 1)} V</b></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="voltage" min="1" max="12" step="0.5" value="${v}" aria-label="交流峰值电压" style="--fill:${pct(v, 1, 12)}%" />
+            <div class="range-scale"><span>1 V</span><span>12 V</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="voltage" min="1" max="12" step="0.1" value="${v}" aria-label="手动输入交流电压" />
+            <span>V</span>
+          </label>
+        </div>
+        <div class="control-label" style="margin-top:14px"><span>频率</span><b>${formatNumber(f, 1)} Hz</b></div>
+        <div class="max-r-field">
+          <input type="number" data-number-prop="frequency" min="0.5" max="10" step="0.1" value="${f}" aria-label="交流频率" />
+          <span>Hz</span>
+        </div>
+        <div class="segmented" data-quick="frequency">
+          ${[1, 2, 5, 10].map((x) => `<button type="button" class="${x === f ? 'is-active' : ''}" data-value="${x}">${x} Hz</button>`).join('')}
+        </div>
+        <div class="inline-note">低频交流演示（0.5–10 Hz），方便在实时曲线中观察波形。变压器次级会随交流电压感应。</div>
+      </div>`;
+    }
     case 'battery': {
       const v = Number(comp.props.voltage) || 6;
       return `<div class="control-block">
@@ -909,6 +1065,8 @@ function badgesFor(comp) {
     `<span class="state-pill"><i></i>${def.en}</span>`,
     comp.type === 'battery'
       ? '<span class="state-pill off"><i></i>内阻 0.3 Ω</span>'
+      : comp.type === 'acSource'
+        ? `<span class="state-pill off"><i></i>AC · ${formatNumber(comp.props.frequency, 1)} Hz</span>`
       : comp.type === 'relay'
         ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
@@ -922,7 +1080,7 @@ function badgesFor(comp) {
                     : '断开'
               }</span></span>`
             : comp.type === 'transformer'
-              ? `<span class="state-pill off"><i></i>DC · 次级 0 V</span>`
+              ? `<span class="state-pill off" data-live="transformer"><i></i><span>变压器</span></span>`
             : ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr', 'motor'].includes(comp.type)
               ? '<span class="state-pill" data-live="semi"><i></i><span>截止</span></span>'
               : '',
@@ -1160,6 +1318,14 @@ function updateInspectorLive() {
       if (span) span.textContent = d.ringing ? '响铃中' : '待机';
     }
   }
+  if (comp.type === 'transformer') {
+    const pill = $('[data-live="transformer"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !d.ac);
+      const span = $('span', pill);
+      if (span) span.textContent = d.ac ? `AC · 感应 ${formatNumber(Math.abs(d.vs || 0), 1)} V` : 'DC · 瞬态感应';
+    }
+  }
   if (comp.type === 'switch') {
     const spdt = comp.props.switchType === 'spdt';
     const closed = spdt ? true : !!comp.props.closed;
@@ -1202,6 +1368,12 @@ function noteFor(comp, d) {
   if (comp.type === 'battery') {
     return { text: `电动势 ${formatNumber(comp.props.voltage, 1)} V，内阻 ${formatNumber(comp.props.internal, 2)} Ω，输出电流 ${formatNumber(Math.abs(d.i), 3)} A。`, danger: false };
   }
+  if (comp.type === 'acSource') {
+    return {
+      text: `低频交流演示：峰值 ${formatNumber(comp.props.voltage, 1)} V，频率 ${formatNumber(comp.props.frequency, 1)} Hz。变压器次级会随交流电压感应。`,
+      danger: false,
+    };
+  }
   if (comp.type === 'bulb') {
     if (d.overload) return { text: '灯泡实际电压超过额定值，实验中有烧毁风险，请调大变阻器电阻。', danger: true };
     return { text: `实际功率 ${formatNumber(Math.abs(d.p), 2)} W，亮度约为额定功率的 ${Math.round((d.brightness || 0) * 100)}%。`, danger: false };
@@ -1212,7 +1384,9 @@ function noteFor(comp, d) {
   }
   if (comp.type === 'transformer') {
     return {
-      text: `初级 ${formatNumber(Math.abs(d.vp || d.u || 0), 2)} V / ${formatNumber(Math.abs(d.ip || d.i || 0), 3)} A，次级 ${formatNumber(Math.abs(d.vs || 0), 2)} V。直流稳态不能通过变压器变压，次级没有持续感应电压；实际变压器需要交流电。`,
+      text: d.ac
+        ? `交流供电：初级 ${formatNumber(Math.abs(d.vp || 0), 2)} V，次级感应 ${formatNumber(Math.abs(d.vs || 0), 2)} V，N₂/N₁ = ${formatNumber(comp.props.ratio, 1)}。`
+        : `初级 ${formatNumber(Math.abs(d.vp || d.u || 0), 2)} V / ${formatNumber(Math.abs(d.ip || d.i || 0), 3)} A，次级 ${formatNumber(Math.abs(d.vs || 0), 2)} V。直流稳态不能通过变压器变压；接通/断开瞬间会出现感应脉冲，实际持续变压需要交流电。`,
       danger: false,
     };
   }
@@ -1959,6 +2133,8 @@ function iconSvg(type) {
   switch (type) {
     case 'battery':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h9M36 16h9"/><path d="M12 10v12M18 5v22M24 10v12M30 5v22"/></svg>`;
+    case 'acSource':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h10M35 16h10"/><circle cx="24" cy="16" r="11"/><path d="M15 16c2-7 5-7 7 0s5 7 7 0" fill="none"/></svg>`;
     case 'switch':
       return `<svg viewBox="0 0 48 32"><path d="M3 20h10M35 20h10"/><circle cx="15" cy="20" r="2.2"/><circle cx="33" cy="20" r="2.2"/><path d="M17 18 31 9"/><circle cx="31" cy="8" r="2"/></svg>`;
     case 'bulb':

@@ -16,6 +16,19 @@ export const TYPES = {
     defaults: { voltage: 6, internal: 0.3 },
     accent: '#efb35d',
   },
+  acSource: {
+    label: '交流电源',
+    short: '交流',
+    en: 'AC SOURCE',
+    w: 128,
+    h: 72,
+    terminals: [
+      { id: 'a', x: -70, y: 0, sym: '−' },
+      { id: 'b', x: 70, y: 0, sym: '+' },
+    ],
+    defaults: { voltage: 6, frequency: 2, phase: 0, internal: 0.2 },
+    accent: '#6ed0ff',
+  },
   switch: {
     label: '开关',
     short: '开关',
@@ -231,13 +244,13 @@ export const TYPES = {
       { id: 's1', x: 92, y: -30, sym: 'S1' },
       { id: 's2', x: 92, y: 30, sym: 'S2' },
     ],
-    defaults: { ratio: 2, windingR: 2 },
+    defaults: { ratio: 2, windingR: 1, inductance: 2 },
     accent: '#c6a7ff',
   },
 };
 
 export const TYPE_GROUPS = [
-  { id: 'source', label: '电源与负载', types: ['battery', 'bulb', 'motor', 'resistor', 'rheostat', 'bell'] },
+  { id: 'source', label: '电源与负载', types: ['battery', 'acSource', 'bulb', 'motor', 'resistor', 'rheostat', 'bell'] },
   { id: 'meter', label: '测量仪表', types: ['ammeter', 'voltmeter'] },
   { id: 'control', label: '开关与控制', types: ['switch', 'relay'] },
   { id: 'transform', label: '电磁变换', types: ['transformer'] },
@@ -246,6 +259,7 @@ export const TYPE_GROUPS = [
 
 export const TYPE_ORDER = [
   'battery',
+  'acSource',
   'switch',
   'bulb',
   'rheostat',
@@ -421,7 +435,28 @@ const TRANSFORMER = {
   ],
 };
 
-export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER];
+/* 低频交流变压：观察次级交流电压 */
+const AC_TRANSFORMER = {
+  id: 'ac',
+  title: '交流变压',
+  en: 'AC TRANSFORMER',
+  note: '低频交流演示：变压器次级随匝数比感应出交流电压。',
+  components: [
+    makeComponent('acSource', 'ac1', 240, 480, { voltage: 6, frequency: 2 }, 0),
+    makeComponent('switch', 'sw1', 450, 480, { closed: true }, 0),
+    makeComponent('transformer', 'tr1', 650, 300, { ratio: 2 }, 0),
+    makeComponent('resistor', 'rl1', 860, 300, { resistance: 10 }, 0),
+  ],
+  wires: [
+    wire('ac1', 'b', 'sw1', 'a'),
+    wire('sw1', 'b', 'tr1', 'p1', [{ x: 512, y: 270 }]),
+    wire('tr1', 'p2', 'ac1', 'a', [{ x: 558, y: 480 }]),
+    wire('tr1', 's1', 'rl1', 'a'),
+    wire('rl1', 'b', 'tr1', 's2', [{ x: 938, y: 330 }]),
+  ],
+};
+
+export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER];
 
 export function cloneExample(id = 'series') {
   const src = EXAMPLES.find((e) => e.id === id) || SERIES;

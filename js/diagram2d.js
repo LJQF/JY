@@ -338,6 +338,8 @@ export class Diagram2D {
     switch (comp.type) {
       case 'battery':
         return this.batterySymbol(comp);
+      case 'acSource':
+        return this.acSourceSymbol(comp);
       case 'switch':
         return this.switchSymbol(comp);
       case 'bulb':
@@ -426,6 +428,17 @@ export class Diagram2D {
       <circle class="bulb-body" cx="0" cy="0" r="30" fill="${PAPER}" stroke="${INK}" stroke-width="2.6"/>
       <path d="M -18.5 -18.5 L 18.5 18.5 M 18.5 -18.5 L -18.5 18.5" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>
       <circle cx="0" cy="0" r="30" fill="none" stroke="#e6b84e" stroke-width="1" opacity="0.5"/>
+    </g>`;
+  }
+
+  acSourceSymbol(comp) {
+    const frequency = Number(comp.props.frequency) || 2;
+    return `<g>
+      <path d="M -70 0 H -34 M 34 0 H 70" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="0" cy="0" r="34" fill="${PAPER}" stroke="${INK}" stroke-width="2.6"/>
+      <path d="M -20 0 C -14 -18, -8 -18, -2 0 S 10 18, 16 0" fill="none" stroke="#1c9bcd" stroke-width="2.8" stroke-linecap="round"/>
+      <text x="0" y="-43" text-anchor="middle" class="symbol-note">~ ${formatNum(frequency, 1)} Hz</text>
+      <text x="0" y="52" text-anchor="middle" class="symbol-note">AC</text>
     </g>`;
   }
 
@@ -622,6 +635,8 @@ export class Diagram2D {
     switch (comp.type) {
       case 'battery':
         return `${formatNum(Math.abs(d.u), 2)} V`;
+      case 'acSource':
+        return `${formatNum(Math.abs(d.u), 2)} V · ${formatNum(comp.props.frequency, 1)} Hz`;
       case 'switch':
         return comp.props.switchType === 'spdt'
           ? `COM → ${comp.props.position === 'nc' ? 'NC' : 'NO'}`
@@ -639,7 +654,9 @@ export class Diagram2D {
       case 'relay':
         return d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
       case 'transformer':
-        return `直流 · 次级 ${formatNum(Math.abs(d.vs || 0), 1)} V · n=${formatNum(comp.props.ratio, 1)}`;
+        return d.ac
+          ? `AC · 次级 ${formatNum(Math.abs(d.vs || 0), 1)} V · n=${formatNum(comp.props.ratio, 1)}`
+          : `瞬态 · 次级 ${formatNum(Math.abs(d.vs || 0), 1)} V · n=${formatNum(comp.props.ratio, 1)}`;
       case 'bell':
         return d.ringing ? '响铃中' : '待机';
       case 'resistor':

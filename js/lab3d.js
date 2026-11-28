@@ -408,7 +408,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'acSource' ? `${c.props.voltage}:${c.props.frequency}` : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -540,6 +540,8 @@ export class Lab3D {
     switch (comp.type) {
       case 'battery':
         return this.makeBattery(comp);
+      case 'acSource':
+        return this.makeAcSource(comp);
       case 'switch':
         return this.makeSwitch(comp);
       case 'bulb':
@@ -574,6 +576,40 @@ export class Lab3D {
       default:
         return { group: new THREE.Group(), update: () => {} };
     }
+  }
+
+  makeAcSource(comp) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new RoundedBoxGeometry(1.36, 0.38, 0.7, 4, 0.09),
+      new THREE.MeshStandardMaterial({ color: 0x102633, roughness: 0.38, metalness: 0.4 }),
+    );
+    body.position.y = 0.2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    const accent = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.39, 0.712),
+      new THREE.MeshStandardMaterial({ color: 0x3bb7e8, roughness: 0.36, metalness: 0.35 }),
+    );
+    accent.position.set(-0.38, 0.2, 0);
+    accent.castShadow = true;
+    g.add(accent);
+
+    const voltage = Number(comp.props.voltage) || 6;
+    const frequency = Number(comp.props.frequency) || 2;
+    const tex = this.makeTextTexture(`AC ${voltage}V · ${frequency}Hz`, '#bfe9ff', 'rgba(10,18,24,.72)', 512, 96);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const top = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.98, 0.5),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true }),
+    );
+    top.rotation.x = -Math.PI / 2;
+    top.position.set(0.04, 0.397, 0);
+    g.add(top);
+
+    return { group: g, update: () => {} };
   }
 
   makeBattery(comp) {
