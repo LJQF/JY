@@ -639,7 +639,7 @@ export class Diagram2D {
       case 'relay':
         return d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
       case 'transformer':
-        return `${formatNum(d.vp || 0, 1)} V → ${formatNum(d.vs || 0, 1)} V · n=${formatNum(comp.props.ratio, 1)}`;
+        return `直流 · 次级 ${formatNum(Math.abs(d.vs || 0), 1)} V · n=${formatNum(comp.props.ratio, 1)}`;
       case 'bell':
         return d.ringing ? '响铃中' : '待机';
       case 'resistor':

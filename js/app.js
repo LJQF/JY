@@ -819,7 +819,7 @@ function controlsFor(comp) {
         <div class="segmented" data-quick="ratio">
           ${[0.5, 1, 2, 5].map((x) => `<button type="button" class="${x === ratio ? 'is-active' : ''}" data-value="${x}">${x}:1</button>`).join('')}
         </div>
-        <div class="inline-note">N₂/N₁ = ${formatNumber(ratio, 1)}，次级电压 = 初级电压 × 匝数比。本实验为直流教学等效模型，实际变压器需要交流电。</div>
+        <div class="inline-note">N₂/N₁ = ${formatNumber(ratio, 1)} 仅表示绕组比。直流稳态不会产生持续感应电动势，次级保持 0 V；实际变压器需要交流电。</div>
       </div>`;
     }
     case 'motor':
@@ -922,7 +922,7 @@ function badgesFor(comp) {
                     : '断开'
               }</span></span>`
             : comp.type === 'transformer'
-              ? `<span class="state-pill"><i></i>N₂/N₁ = ${formatNumber(comp.props.ratio, 1)}</span>`
+              ? `<span class="state-pill off"><i></i>DC · 次级 0 V</span>`
             : ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr', 'motor'].includes(comp.type)
               ? '<span class="state-pill" data-live="semi"><i></i><span>截止</span></span>'
               : '',
@@ -1212,7 +1212,7 @@ function noteFor(comp, d) {
   }
   if (comp.type === 'transformer') {
     return {
-      text: `初级 ${formatNumber(Math.abs(d.vp || d.u || 0), 2)} V / ${formatNumber(Math.abs(d.ip || d.i || 0), 3)} A，次级 ${formatNumber(Math.abs(d.vs || 0), 2)} V / ${formatNumber(Math.abs(d.is || 0), 3)} A。N₂/N₁ = ${formatNumber(comp.props.ratio, 1)}。直流教学等效模型。`,
+      text: `初级 ${formatNumber(Math.abs(d.vp || d.u || 0), 2)} V / ${formatNumber(Math.abs(d.ip || d.i || 0), 3)} A，次级 ${formatNumber(Math.abs(d.vs || 0), 2)} V。直流稳态不能通过变压器变压，次级没有持续感应电压；实际变压器需要交流电。`,
       danger: false,
     };
   }

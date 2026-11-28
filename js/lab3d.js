@@ -954,7 +954,7 @@ export class Lab3D {
     }
 
     const ratio = Math.max(0.1, Math.min(20, Number(comp.props.ratio) || 2));
-    const labelTex = this.makeTextTexture(`N₂/N₁ = ${ratio}`, '#d8c7ff', 'rgba(10,18,24,.72)', 512, 96);
+    const labelTex = this.makeTextTexture(`DC · N₂/N₁ = ${ratio}`, '#d8c7ff', 'rgba(10,18,24,.72)', 512, 96);
     labelTex.colorSpace = THREE.SRGBColorSpace;
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.92, 0.17),

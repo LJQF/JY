@@ -231,7 +231,7 @@ export const TYPES = {
       { id: 's1', x: 92, y: -30, sym: 'S1' },
       { id: 's2', x: 92, y: 30, sym: 'S2' },
     ],
-    defaults: { ratio: 2 },
+    defaults: { ratio: 2, windingR: 2 },
     accent: '#c6a7ff',
   },
 };
@@ -403,9 +403,9 @@ const RELAY = {
 /* 变压器变压：初级 6 V，次级接 10 Ω 负载 */
 const TRANSFORMER = {
   id: 'transformer',
-  title: '变压器变压',
-  en: 'TRANSFORMER',
-  note: '理想变压器教学模型：次级电压 = 初级电压 × 匝数比。',
+  title: '变压器与直流',
+  en: 'TRANSFORMER · DC',
+  note: '直流稳态不能通过变压器变压，次级保持 0 V；实际变压器需要交流电。',
   components: [
     makeComponent('battery', 'bat1', 240, 480, { voltage: 6 }, 0),
     makeComponent('switch', 'sw1', 450, 480, { closed: true }, 0),
