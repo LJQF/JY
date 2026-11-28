@@ -10,6 +10,7 @@ import {
 } from './components.js';
 import { simulate } from './solver.js';
 import { Diagram2D } from './diagram2d.js';
+import { Plotter } from './plotter.js';
 
 const STORE_KEY = 'volt-lab.circuit.v1';
 const MAX_HISTORY = 60;
@@ -27,6 +28,9 @@ let diagram = null;
 let lab3d = null;
 let Lab3DClass = null;
 let lab3dModulePromise = null;
+let plotter = null;
+let canvasFocus = false;
+let activeFocusDrawer = null;
 let undoStack = [];
 let redoStack = [];
 let lastSnapshot = snapshot();
@@ -70,6 +74,7 @@ function init() {
     },
   });
   diagram.setState(state);
+  initPlotter();
   bindChrome();
   bindKeyboard();
   updateMeta();
@@ -176,6 +181,7 @@ function applySnapshot(raw, keepSelection = true) {
   lastSnapshot = snapshot();
   diagram.setState(state);
   if (lab3d) lab3d.setState(state, true);
+  plotter?.setComponents(state.components);
   renderAll();
   persist();
 }
@@ -191,6 +197,7 @@ function commit(reason = 'change') {
   persist();
   updateMeta();
   updateHistoryButtons();
+  plotter?.setComponents(state.components);
   renderInspector();
   simulateNow(true);
   sync3D(state.selected);
@@ -358,6 +365,8 @@ function updateMeta() {
   $('#componentCount').textContent = state.components.length;
   $('#wireCount').textContent = state.wires.length;
   $('#experimentTitle').textContent = state.title;
+  const focusTitle = $('#focusHudTitle');
+  if (focusTitle) focusTitle.textContent = state.title;
   const index = Math.max(0, ['series', 'measure', 'relay'].indexOf(state.id));
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${String(index + 1).padStart(2, '0')}`;
   updateSampleSelect();
@@ -909,6 +918,92 @@ function sync3D(force = false) {
 }
 
 /* ------------------------------------------------------------------ */
+/* plotter                                                             */
+/* ------------------------------------------------------------------ */
+
+function initPlotter() {
+  plotter = new Plotter({
+    panel: $('#plotterPanel'),
+    canvas: $('#plotCanvas'),
+    picker: $('#seriesPicker'),
+    legend: $('#plotLegend'),
+    empty: $('#plotEmpty'),
+    countEl: $('#seriesCount'),
+    pauseBtn: $('#plotPause'),
+    clearBtn: $('#plotClear'),
+    windowSelect: $('#plotWindow'),
+    expandBtn: $('#plotExpand'),
+    closeBtn: $('#plotClose'),
+    liveLabel: $('#plotLive'),
+    getComponents: () => state.components,
+    getSim: () => sim,
+    onToast: (message) => showToast(message),
+    onOpenChange: (open) => {
+      for (const btn of [$('#plotterBtn'), $('#hudPlotter')]) {
+        if (!btn) continue;
+        btn.classList.toggle('is-active', open);
+        btn.setAttribute('aria-pressed', String(open));
+      }
+      setToolHint(open ? '实时采样中 · 在左侧选择 U / I / P 曲线' : '实时曲线已收起');
+    },
+  });
+  plotter.setComponents(state.components);
+}
+
+/* ------------------------------------------------------------------ */
+/* canvas focus                                                        */
+/* ------------------------------------------------------------------ */
+
+function setCanvasFocus(on) {
+  canvasFocus = !!on;
+  document.body.classList.toggle('canvas-focus', canvasFocus);
+  const btn = $('#canvasFocusBtn');
+  if (btn) {
+    btn.classList.toggle('is-active', canvasFocus);
+    btn.setAttribute('aria-pressed', String(canvasFocus));
+    const label = btn.querySelector('span');
+    if (label) label.textContent = canvasFocus ? '退出' : '大画布';
+    btn.title = canvasFocus ? '退出大画布 (F)' : '放大画布 (F)';
+  }
+  if (!canvasFocus) closeFocusDrawers(false);
+  setToolHint(
+    canvasFocus
+      ? '大画布模式 · 使用 HUD 中的“元件 / 属性”面板，按 F 退出'
+      : '拖动元件开始搭建电路',
+  );
+  requestAnimationFrame(() => {
+    diagram?.applyView();
+    lab3d?.resize();
+  });
+  if (canvasFocus) showToast('大画布已开启，按 F 退出');
+}
+
+function closeFocusDrawers(updateHint = true) {
+  $$('.palette-panel, .side-panel').forEach((panel) => panel.classList.remove('is-drawer-open'));
+  $$('#hudPalette, #hudInspector').forEach((btn) => btn.classList.remove('is-active'));
+  activeFocusDrawer = null;
+  if (updateHint && canvasFocus) setToolHint('大画布模式 · 使用 HUD 中的“元件 / 属性”面板');
+}
+
+function toggleFocusDrawer(which) {
+  if (!canvasFocus) setCanvasFocus(true);
+  const target = which === 'palette' ? $('.palette-panel') : $('.side-panel');
+  if (!target) return;
+  const willOpen = !target.classList.contains('is-drawer-open');
+  closeFocusDrawers(false);
+  if (willOpen) {
+    target.classList.add('is-drawer-open');
+    activeFocusDrawer = which;
+    const btn = which === 'palette' ? $('#hudPalette') : $('#hudInspector');
+    btn?.classList.add('is-active');
+    setToolHint(which === 'palette' ? '选择元件添加到大画布' : '调整选中元件的参数');
+    if (which === 'inspector' && !state.selected) {
+      setToolHint('先在画布中选中一个元件，再查看属性');
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* view / chrome                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -919,6 +1014,9 @@ function setView(view, { silent = false } = {}) {
   $('#view2d').classList.toggle('is-active', view === '2d');
   $('#view3d').classList.toggle('is-active', view === '3d');
   for (const btn of $$('.view-btn')) btn.classList.toggle('is-active', btn.dataset.view === view);
+  for (const btn of $$('[data-focus-view]')) {
+    btn.classList.toggle('is-active', btn.dataset.focusView === view);
+  }
   if (view === '3d') {
     ensure3D().then((instance) => {
       if (!instance || currentView !== '3d') return;
@@ -945,6 +1043,9 @@ function bindChrome() {
   for (const btn of $$('.view-btn')) {
     btn.addEventListener('click', () => setView(btn.dataset.view));
   }
+  for (const btn of $$('[data-focus-view]')) {
+    btn.addEventListener('click', () => setView(btn.dataset.focusView));
+  }
   for (const btn of $$('[data-tool]')) {
     btn.addEventListener('click', () => {
       setTool(btn.dataset.tool);
@@ -952,6 +1053,8 @@ function bindChrome() {
   }
   $('#undoBtn').addEventListener('click', undo);
   $('#redoBtn').addEventListener('click', redo);
+  $('#hudUndo').addEventListener('click', undo);
+  $('#hudRedo').addEventListener('click', redo);
   $('#zoomIn').addEventListener('click', () => diagram.zoomBy(1.3));
   $('#zoomOut').addEventListener('click', () => diagram.zoomBy(1 / 1.3));
   $('#zoomValue').addEventListener('click', () => {
@@ -962,6 +1065,17 @@ function bindChrome() {
     diagram.resetView();
     setToolHint('已适应画布 · 滚轮缩放 / 拖动空白平移');
   });
+  $('#plotterBtn').addEventListener('click', () => plotter?.toggle());
+  $('#hudPlotter').addEventListener('click', () => plotter?.toggle());
+  $('#canvasFocusBtn').addEventListener('click', () => setCanvasFocus(!canvasFocus));
+  $('#hudExit').addEventListener('click', () => setCanvasFocus(false));
+  $('#hudPalette').addEventListener('click', () => toggleFocusDrawer('palette'));
+  $('#hudInspector').addEventListener('click', () => toggleFocusDrawer('inspector'));
+  $$('[data-close-drawer]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      closeFocusDrawers();
+    }),
+  );
   $('#sampleSelect').addEventListener('change', (e) => loadExample(e.target.value));
   $('#resetExampleBtn').addEventListener('click', () => loadExample(state.id, true));
   $('#helpBtn').addEventListener('click', openHelp);
@@ -1026,6 +1140,7 @@ function loadExample(id, reset = false) {
   diagram.resetView();
   setTool('select', true);
   if (lab3d) lab3d.setState(state, true);
+  plotter?.setComponents(state.components, { reset: true });
   updateMeta();
   updateHistoryButtons();
   renderInspector();
@@ -1065,6 +1180,10 @@ function updateHistoryButtons() {
   const redoBtn = $('#redoBtn');
   if (undoBtn) undoBtn.disabled = !undoStack.length;
   if (redoBtn) redoBtn.disabled = !redoStack.length;
+  const hudUndo = $('#hudUndo');
+  const hudRedo = $('#hudRedo');
+  if (hudUndo) hudUndo.disabled = !undoStack.length;
+  if (hudRedo) hudRedo.disabled = !redoStack.length;
 }
 
 function renderAll() {
@@ -1204,6 +1323,18 @@ function bindKeyboard() {
         closeHelp();
         return;
       }
+      if (activeFocusDrawer) {
+        closeFocusDrawers();
+        return;
+      }
+      if (plotter?.openState) {
+        plotter.close();
+        return;
+      }
+      if (canvasFocus) {
+        setCanvasFocus(false);
+        return;
+      }
       diagram.pending = null;
       state.selected = null;
       diagram.render();
@@ -1213,6 +1344,10 @@ function bindKeyboard() {
     }
     if (mod || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (key === 'f') {
+      setCanvasFocus(!canvasFocus);
+      return;
+    }
     if (key === 'v' || key === '1') setTool('select');
     else if (key === 'w' || key === '2') setTool('wire');
     else if (key === 'd' || key === '3') setTool('delete');

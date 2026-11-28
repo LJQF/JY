@@ -88,6 +88,7 @@
 
       <main class="lab-layout">
         <aside class="panel palette-panel">
+          <button class="drawer-close" type="button" data-close-drawer aria-label="关闭元件库">×</button>
           <div class="panel-heading">
             <span>元件库</span>
             <span class="count-badge">08</span>
@@ -108,6 +109,32 @@
         </aside>
 
         <section class="stage-panel">
+          <div class="focus-hud" id="focusHud">
+            <div class="focus-hud-group focus-hud-brand">
+              <span class="focus-hud-dot"></span>
+              <strong id="focusHudTitle">串联调光</strong>
+              <div class="focus-view-switch">
+                <button type="button" data-focus-view="2d" class="is-active">2D</button>
+                <button type="button" data-focus-view="3d">3D</button>
+              </div>
+            </div>
+            <div class="focus-hud-group focus-2d-only">
+              <button type="button" class="hud-icon-btn is-active" data-tool="select" title="选择"><svg viewBox="0 0 20 20"><path d="m5 3 10 7-4.6.9L8 16z"/></svg></button>
+              <button type="button" class="hud-icon-btn" data-tool="wire" title="接线"><svg viewBox="0 0 20 20"><circle cx="4.8" cy="5" r="2.1"/><circle cx="15.2" cy="15" r="2.1"/><path d="M6.7 6.2c4.2 1 2.4 7.6 6.6 8.2"/></svg></button>
+              <button type="button" class="hud-icon-btn" data-tool="delete" title="删除"><svg viewBox="0 0 20 20"><path d="M4 6h12M7.2 6V4.2h5.6V6M5.7 6l.7 10h7.2l.7-10"/></svg></button>
+              <span class="hud-divider"></span>
+              <button type="button" class="hud-icon-btn" id="hudUndo" title="撤销"><svg viewBox="0 0 20 20"><path d="M6.5 5.5 3 9l3.5 3.5M3.4 9H12a4.5 4.5 0 0 1 0 9"/></svg></button>
+              <button type="button" class="hud-icon-btn" id="hudRedo" title="重做"><svg viewBox="0 0 20 20"><path d="m13.5 5.5 3.5 3.5-3.5 3.5M16.6 9H8a4.5 4.5 0 0 0 0 9"/></svg></button>
+            </div>
+            <div class="focus-hud-group focus-hud-actions">
+              <button type="button" class="hud-text-btn" id="hudPalette" title="元件库">元件</button>
+              <button type="button" class="hud-text-btn" id="hudInspector" title="属性面板">属性</button>
+              <button type="button" class="hud-text-btn" id="hudPlotter" title="实时曲线">曲线</button>
+              <span class="hud-divider"></span>
+              <button type="button" class="hud-exit-btn" id="hudExit" title="退出大画布 (F)">退出</button>
+            </div>
+          </div>
+
           <div class="stage-head">
             <div class="experiment-title">
               <span class="eyebrow" id="experimentEn">SERIES DIMMER · 01</span>
@@ -175,6 +202,18 @@
               <span class="readout-dot"></span>
               <span id="toolHint">拖动元件开始搭建电路</span>
             </div>
+
+            <div class="tool-group stage-utility">
+              <button type="button" class="tool-btn" id="plotterBtn" title="实时曲线" aria-pressed="false">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16V4M3 16h14" /><path d="m5 13 4-4 3 2 5-6" /><circle cx="9" cy="9" r=".9" /><circle cx="12" cy="11" r=".9" /></svg>
+                <span>实时曲线</span>
+              </button>
+              <button type="button" class="tool-btn" id="canvasFocusBtn" title="放大画布 (F)" aria-pressed="false">
+                <svg class="expand-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" /></svg>
+                <svg class="collapse-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4H3M17 7h-4V3M13 17v-4h4M3 13h4v4" /></svg>
+                <span>大画布</span>
+              </button>
+            </div>
           </div>
 
           <div class="stage-canvas">
@@ -233,10 +272,64 @@
             </div>
 
             <div class="stage-toast" id="stageToast" role="status" aria-live="polite"></div>
+
+            <section class="plotter-panel" id="plotterPanel" aria-hidden="true" aria-label="实时曲线绘制器">
+              <div class="plotter-head">
+                <div class="plotter-title">
+                  <span class="plot-live" id="plotLive">LIVE</span>
+                  <strong>实时曲线</strong>
+                  <span class="plot-sub">REALTIME PLOTTER</span>
+                </div>
+                <div class="plotter-controls">
+                  <button type="button" class="plot-control" id="plotPause" aria-pressed="false">暂停</button>
+                  <label class="plot-window">
+                    <span>窗口</span>
+                    <select id="plotWindow" aria-label="曲线时间窗口">
+                      <option value="10">10 s</option>
+                      <option value="20" selected>20 s</option>
+                      <option value="30">30 s</option>
+                      <option value="60">60 s</option>
+                    </select>
+                  </label>
+                  <button type="button" class="plot-control" id="plotClear">清空</button>
+                  <button type="button" class="plot-icon-btn" id="plotExpand" title="放大绘图器" aria-label="放大绘图器">
+                    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 6V3h3M12 3h3v3M15 12v3h-3M6 15H3v-3" /></svg>
+                  </button>
+                  <button type="button" class="plot-icon-btn" id="plotClose" title="关闭绘图器" aria-label="关闭绘图器">
+                    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="m5 5 8 8M13 5l-8 8" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="plotter-body">
+                <aside class="plotter-picker">
+                  <div class="plot-picker-head">
+                    <span>选择物理量</span>
+                    <span id="seriesCount">0 / 12</span>
+                  </div>
+                  <div class="plot-picker-scroll" id="seriesPicker"></div>
+                  <div class="plot-presets">
+                    <button type="button" data-plot-preset="bulb">灯泡 U/I</button>
+                    <button type="button" data-plot-preset="power">全部功率</button>
+                    <button type="button" data-plot-preset="clear">清空选择</button>
+                  </div>
+                </aside>
+                <div class="plotter-chart">
+                  <div class="plot-legend" id="plotLegend"></div>
+                  <div class="plot-canvas-wrap">
+                    <canvas id="plotCanvas" aria-label="实时电压电流功率曲线"></canvas>
+                    <div class="plot-empty" id="plotEmpty">
+                      <strong>选择要绘制的物理量</strong>
+                      <span>在左侧点击 U / I / P，即可实时绘制曲线。</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         </section>
 
         <aside class="panel side-panel">
+          <button class="drawer-close" type="button" data-close-drawer aria-label="关闭属性面板">×</button>
           <div class="side-scroll">
             <section class="reading-card">
               <div class="reading-head">
@@ -325,13 +418,13 @@
           </div>
           <div class="help-item">
             <span class="help-index">03</span>
-            <h3>读取数据</h3>
-            <p>电流表串联、电压表并联。右侧面板实时计算电压、电流、功率和继电器触点状态。</p>
+            <h3>读取与绘制</h3>
+            <p>右侧面板实时计算电压、电流和功率；打开「实时曲线」，可选择任意元件的 U / I / P 绘制走势。</p>
           </div>
           <div class="help-item">
             <span class="help-index">04</span>
             <h3>观察 3D</h3>
-            <p>拖动旋转视角，滚轮缩放。通电后灯泡发光、继电器吸合、电铃敲击，与 2D 电路同步。</p>
+            <p>拖动旋转视角，滚轮缩放。通电后灯泡发光、继电器吸合、电铃敲击，电表上方同步显示读数。</p>
           </div>
         </div>
         <div class="help-shortcuts">
@@ -339,6 +432,7 @@
           <span><kbd>W</kbd> 接线</span>
           <span><kbd>D</kbd> 删除</span>
           <span><kbd>R</kbd> 旋转</span>
+          <span><kbd>F</kbd> 大画布</span>
           <span><kbd>Delete</kbd> 删除选中</span>
           <span><kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销</span>
         </div>
