@@ -396,9 +396,11 @@ export class Plotter {
     const plotH = H - pad.top - pad.bottom;
     if (plotW < 30 || plotH < 40 || !groups.length) return;
 
-    const xMax = Math.max(this.windowSec, this.time);
-    const xMin = Math.max(0, xMax - this.windowSec);
-    const x = (t) => pad.left + ((t - xMin) / (xMax - xMin || 1)) * plotW;
+    const visibleSpan = Math.min(this.windowSec, Math.max(5, this.time));
+    const xMax = Math.max(1, this.time);
+    const xMin = Math.max(0, xMax - visibleSpan);
+    const span = xMax - xMin;
+    const x = (t) => pad.left + ((t - xMin) / (span || 1)) * plotW;
 
     // 背景
     ctx.fillStyle = 'rgba(4, 13, 19, 0.35)';
@@ -418,8 +420,8 @@ export class Plotter {
       ctx.moveTo(gx, pad.top);
       ctx.lineTo(gx, pad.top + plotH);
       ctx.stroke();
-      const t = xMin + (i / 4) * (xMax - xMin);
-      ctx.fillText(`${Math.round(t)}s`, gx, H - 6);
+      const t = xMin + (i / 4) * span;
+      ctx.fillText(formatTimeLabel(t, span), gx, H - 6);
     }
 
     const gap = 7;
@@ -563,6 +565,11 @@ function formatValue(value, unit) {
   if (unit === 'A') return value.toFixed(3);
   if (unit === 'V') return value.toFixed(2);
   return value.toFixed(2);
+}
+
+function formatTimeLabel(t, span) {
+  if (span < 12) return `${t.toFixed(1)}s`;
+  return `${Math.round(t)}s`;
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {
