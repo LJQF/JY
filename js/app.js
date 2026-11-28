@@ -15,9 +15,26 @@ import { Plotter } from './plotter.js';
 
 const STORE_KEY = 'volt-lab.circuit.v1';
 const MAX_HISTORY = 60;
+const BLANK_STATE = {
+  id: 'blank',
+  title: '空白画布',
+  en: 'FREE BUILD',
+  note: '从元件库添加元件，点击元件后可调节参数。',
+};
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function blankState() {
+  return {
+    ...BLANK_STATE,
+    components: [],
+    wires: [],
+    selected: null,
+    mode: 'select',
+    edited: false,
+  };
+}
 
 const svg = $('#circuitBoard');
 const toastEl = $('#toast');
@@ -65,6 +82,9 @@ function init() {
     },
     onCommit: (reason) => commit(reason),
     onLiveChange: () => simulateNow(),
+    onActivateComponent: () => {
+      if (canvasFocus) ensureFocusInspector();
+    },
     onAddComponent: (type, x, y) =>
       addComponent(type, x, y, type === 'switch' ? { switchType: defaultSwitchType } : {}),
     onDeleteComponent: (id) => deleteComponent(id),
@@ -115,14 +135,43 @@ function loadState() {
         Array.isArray(parsed.wires) &&
         parsed.components.every((c) => TYPES[c.type])
       ) {
-        if (needsExampleLayoutRefresh(parsed)) {
-          return normalizeState(cloneExample(parsed.id));
+        if (isUnmodifiedExample(parsed)) {
+          return normalizeState(blankState());
         }
         return normalizeState(parsed);
       }
     }
   } catch (_) {}
-  return normalizeState(cloneExample('series'));
+  return normalizeState(blankState());
+}
+
+function isUnmodifiedExample(parsed) {
+  if (!['series', 'measure', 'relay'].includes(parsed.id)) return false;
+  if (parsed.edited) return false;
+  if (needsExampleLayoutRefresh(parsed)) return true;
+
+  const saved = normalizeState(parsed);
+  const example = normalizeState(cloneExample(parsed.id));
+  if (saved.components.length !== example.components.length) return false;
+  if (saved.wires.length !== example.wires.length) return false;
+
+  for (const expected of example.components) {
+    const actual = saved.components.find((c) => c.id === expected.id);
+    if (!actual) return false;
+    if (actual.type !== expected.type || actual.x !== expected.x || actual.y !== expected.y || actual.rot !== expected.rot) {
+      return false;
+    }
+    const keys = new Set([...Object.keys(expected.props), ...Object.keys(actual.props)]);
+    for (const key of keys) {
+      if (String(actual.props[key]) !== String(expected.props[key])) return false;
+    }
+  }
+
+  const wireKey = (wire) =>
+    `${wire.a.c}:${wire.a.t}-${wire.b.c}:${wire.b.t}-${JSON.stringify(wire.via || null)}`;
+  const savedWires = saved.wires.map(wireKey).sort();
+  const exampleWires = example.wires.map(wireKey).sort();
+  return savedWires.every((key, index) => key === exampleWires[index]);
 }
 
 function needsExampleLayoutRefresh(parsed) {
@@ -139,7 +188,7 @@ function needsExampleLayoutRefresh(parsed) {
 }
 
 function normalizeState(input) {
-  const fallback = cloneExample('series');
+  const fallback = blankState();
   const s = {
     id: input.id || fallback.id,
     title: input.title || fallback.title,
@@ -149,6 +198,7 @@ function normalizeState(input) {
     wires: Array.isArray(input.wires) ? input.wires : [],
     selected: null,
     mode: 'select',
+    edited: input.edited === true,
   };
   s.components = s.components
     .filter((c) => c && TYPES[c.type])
@@ -180,6 +230,7 @@ function snapshot() {
     title: state.title,
     en: state.en,
     note: state.note,
+    edited: state.edited === true,
     components: state.components.map((c) => ({
       id: c.id,
       type: c.type,
@@ -218,6 +269,7 @@ function applySnapshot(raw, keepSelection = true) {
 }
 
 function commit(reason = 'change') {
+  state.edited = true;
   const current = snapshot();
   if (current !== lastSnapshot) {
     undoStack.push(lastSnapshot);
@@ -448,8 +500,10 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = Math.max(0, ['series', 'measure', 'relay'].indexOf(state.id));
-  $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${String(index + 1).padStart(2, '0')}`;
+  const index = ['series', 'measure', 'relay'].indexOf(state.id);
+  $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
+  const resetLabel = $('#resetExampleLabel');
+  if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
   updateSampleSelect();
 }
 
@@ -1050,6 +1104,11 @@ function updateTip() {
   const tip = $('#tipText');
   const formula = $('#tipFormula');
   if (!tip || !formula) return;
+  if (!state.components.length) {
+    tip.textContent = '从左侧元件库点击或拖入元件，先放一个电池电源开始。';
+    formula.textContent = '添加元件 → 接线 → 点击元件调节参数';
+    return;
+  }
   const selected = state.selected?.kind === 'component' ? state.components.find((c) => c.id === state.selected.id) : null;
   if (sim?.shortCircuit) {
     tip.textContent = '电流异常增大，可能发生了电源短路。请立即断开开关并检查接线。';
@@ -1182,7 +1241,7 @@ function handle3DComponentClick(id) {
   const comp = state.components.find((c) => c.id === id);
   if (!comp) return;
   state.selected = { kind: 'component', id };
-  diagram.render();
+  diagram.setSelection(state.selected);
   renderInspector();
   if (comp.type === 'switch') {
     if (comp.props.switchType === 'spdt') {
@@ -1198,6 +1257,7 @@ function handle3DComponentClick(id) {
     lab3d?.setSelected(state.selected);
     simulateNow();
   }
+  if (canvasFocus) ensureFocusInspector();
 }
 
 function sync3D(force = false) {
@@ -1260,7 +1320,7 @@ function setCanvasFocus(on) {
   if (!canvasFocus) closeFocusDrawers(false);
   setToolHint(
     canvasFocus
-      ? '大画布模式 · 使用 HUD 中的“元件 / 属性”面板，按 F 退出'
+      ? '大画布模式 · 点击元件即可调节参数，按 F 退出'
       : '拖动元件开始搭建电路',
   );
   requestAnimationFrame(() => {
@@ -1274,7 +1334,14 @@ function closeFocusDrawers(updateHint = true) {
   $$('.palette-panel, .side-panel').forEach((panel) => panel.classList.remove('is-drawer-open'));
   $$('#hudPalette, #hudInspector').forEach((btn) => btn.classList.remove('is-active'));
   activeFocusDrawer = null;
-  if (updateHint && canvasFocus) setToolHint('大画布模式 · 使用 HUD 中的“元件 / 属性”面板');
+  if (updateHint && canvasFocus) setToolHint('大画布模式 · 点击元件即可调节参数');
+}
+
+function ensureFocusInspector() {
+  if (!canvasFocus) return;
+  const target = $('.side-panel');
+  if (!target) return;
+  if (!target.classList.contains('is-drawer-open')) toggleFocusDrawer('inspector');
 }
 
 function toggleFocusDrawer(which) {
@@ -1428,9 +1495,11 @@ function setToolHint(message) {
 }
 
 function loadExample(id, reset = false) {
-  const example = cloneExample(id);
+  const blank = id === 'blank';
+  const example = blank ? blankState() : cloneExample(id);
   state = normalizeState(example);
   state.selected = null;
+  state.edited = false;
   undoStack = [];
   redoStack = [];
   lastSnapshot = snapshot();
@@ -1445,7 +1514,13 @@ function loadExample(id, reset = false) {
   renderInspector();
   simulateNow(true);
   persist();
-  showToast(reset ? '已恢复当前示例' : `已载入「${state.title}」`);
+  showToast(
+    blank
+      ? '已切换到空白画布'
+      : reset
+        ? '已恢复当前示例'
+        : `已载入「${state.title}」`,
+  );
 }
 
 function undo() {

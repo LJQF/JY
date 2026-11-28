@@ -878,6 +878,7 @@ export class Diagram2D {
         }
         this.options.onCommit?.('toggle-switch');
       }
+      this.options.onActivateComponent?.(comp.id);
       return;
     }
     comp.x = this.snap(comp.x);
