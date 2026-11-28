@@ -225,7 +225,7 @@ export class Diagram2D {
       }
       points.push(q1, p1);
     }
-    return roundedPath(points, 11);
+    return roundedPath(orthogonalizePoints(points), 11);
   }
 
   componentMarkup(comp, selected) {
@@ -276,18 +276,18 @@ export class Diagram2D {
 
   batterySymbol(comp) {
     const v = Number(comp.props.voltage) || 6;
+    // 电池符号：短粗线为负极，长细线为正极；最右侧朝 + 接线柱的是长线
     return `<g>
-      <path d="M -70 0 H -30 M 30 0 H 70" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <path d="M -70 0 H -24 M 14 0 H 70" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
       <g stroke="${INK}" fill="none" stroke-linecap="round">
-        <path d="M -24 -9 V 9" stroke-width="4.4"/>
-        <path d="M -13 -20 V 20" stroke-width="2.1"/>
-        <path d="M -2 -9 V 9" stroke-width="4.4"/>
-        <path d="M 9 -20 V 20" stroke-width="2.1"/>
-        <path d="M 20 -9 V 9" stroke-width="4.4"/>
+        <path d="M -24 -10 V 10" stroke-width="4.6"/>
+        <path d="M -12 -23 V 23" stroke-width="2.1"/>
+        <path d="M 2 -10 V 10" stroke-width="4.6"/>
+        <path d="M 14 -23 V 23" stroke-width="2.1"/>
       </g>
-      <text x="-4" y="-30" text-anchor="middle" class="symbol-value">${formatNum(v, v % 1 ? 1 : 0)} V</text>
-      <text x="51" y="-5" text-anchor="middle" class="polarity">+</text>
-      <text x="-51" y="-5" text-anchor="middle" class="polarity">−</text>
+      <text x="-4" y="-31" text-anchor="middle" class="symbol-value">${formatNum(v, v % 1 ? 1 : 0)} V</text>
+      <text x="50" y="-5" text-anchor="middle" class="polarity">+</text>
+      <text x="-50" y="-5" text-anchor="middle" class="polarity">−</text>
     </g>`;
   }
 
@@ -507,13 +507,28 @@ export class Diagram2D {
 
   onPointerDown(e) {
     if (!this.state) return;
+    const target = e.target;
+    // 删除模式：直接点击元件或导线删除，不需要先选中；点接线柱也按元件处理
+    if (this.mode === 'delete' && e.button === 0) {
+      e.preventDefault();
+      const compEl = target.closest?.('.component');
+      if (compEl) {
+        this.options.onDeleteComponent?.(compEl.dataset.comp);
+        return;
+      }
+      const wireEl = target.closest?.('[data-wire]');
+      if (wireEl) {
+        this.options.onDeleteWire?.(wireEl.dataset.wire);
+        return;
+      }
+      return;
+    }
     if (e.button === 1) {
       e.preventDefault();
       this.startPan(e);
       return;
     }
     if (e.button !== 0) return;
-    const target = e.target;
     const termEl = target.closest?.('.terminal');
     if (termEl) {
       e.preventDefault();
@@ -529,10 +544,6 @@ export class Diagram2D {
       const comp = this.state.components.find((c) => c.id === compEl.dataset.comp);
       if (!comp) return;
       e.preventDefault();
-      if (this.mode === 'delete') {
-        this.options.onDeleteComponent?.(comp.id);
-        return;
-      }
       this.options.onSelect?.({ kind: 'component', id: comp.id });
       const p = this.toBoard(e.clientX, e.clientY);
       this.drag = {
@@ -554,11 +565,7 @@ export class Diagram2D {
     const wireEl = target.closest?.('[data-wire]');
     if (wireEl) {
       e.preventDefault();
-      if (this.mode === 'delete') {
-        this.options.onDeleteWire?.(wireEl.dataset.wire);
-      } else {
-        this.options.onSelect?.({ kind: 'wire', id: wireEl.dataset.wire });
-      }
+      this.options.onSelect?.({ kind: 'wire', id: wireEl.dataset.wire });
       return;
     }
 
@@ -800,6 +807,75 @@ export class Diagram2D {
     el.classList.add('flash');
     setTimeout(() => el.classList.remove('flash'), 650);
   }
+}
+
+/**
+ * 把任意折点整理成水平/垂直的正交走线。
+ * 电路图里只允许 90° 转角，避免出现锐角或斜线。
+ */
+function orthogonalizePoints(points) {
+  const clean = [];
+  for (const p of points) {
+    if (!p) continue;
+    const last = clean[clean.length - 1];
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.3) clean.push({ x: p.x, y: p.y });
+  }
+  if (clean.length < 2) return clean;
+
+  const out = [clean[0]];
+  for (let i = 1; i < clean.length; i++) {
+    const p = clean[i];
+    const prev = out[out.length - 1];
+    if (Math.hypot(p.x - prev.x, p.y - prev.y) < 0.3) continue;
+    const sameX = Math.abs(p.x - prev.x) < 0.3;
+    const sameY = Math.abs(p.y - prev.y) < 0.3;
+    if (!sameX && !sameY) {
+      let elbow;
+      if (out.length >= 2) {
+        const before = out[out.length - 2];
+        const horizontalBefore = Math.abs(prev.y - before.y) < 0.3 && Math.abs(prev.x - before.x) > 0.3;
+        const verticalBefore = Math.abs(prev.x - before.x) < 0.3 && Math.abs(prev.y - before.y) > 0.3;
+        if (horizontalBefore) {
+          const dir = Math.sign(prev.x - before.x);
+          elbow =
+            Math.sign(p.x - prev.x) === dir
+              ? { x: p.x, y: prev.y }
+              : { x: prev.x, y: p.y };
+        } else if (verticalBefore) {
+          const dir = Math.sign(prev.y - before.y);
+          elbow =
+            Math.sign(p.y - prev.y) === dir
+              ? { x: prev.x, y: p.y }
+              : { x: p.x, y: prev.y };
+        }
+      }
+      if (!elbow) {
+        elbow =
+          Math.abs(p.x - prev.x) >= Math.abs(p.y - prev.y)
+            ? { x: p.x, y: prev.y }
+            : { x: prev.x, y: p.y };
+      }
+      if (Math.hypot(elbow.x - prev.x, elbow.y - prev.y) > 0.3) out.push(elbow);
+    }
+    out.push(p);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 1; i < out.length - 1; i++) {
+      const a = out[i - 1];
+      const b = out[i];
+      const c = out[i + 1];
+      const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (Math.abs(cross) < 0.01) {
+        out.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 function roundedPath(points, radius = 10) {

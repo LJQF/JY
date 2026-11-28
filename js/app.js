@@ -140,6 +140,17 @@ function normalizeState(input) {
       props: { ...TYPES[c.type].defaults, ...(c.props || {}) },
     }));
   s.wires = s.wires.filter((w) => w && w.a && w.b && w.a.c && w.b.c);
+  const wireIds = new Set();
+  s.wires = s.wires.map((w, index) => {
+    let id = w.id;
+    if (!id || wireIds.has(id)) {
+      do {
+        id = `w_${Date.now().toString(36)}_${index}_${Math.random().toString(36).slice(2, 5)}`;
+      } while (wireIds.has(id));
+    }
+    wireIds.add(id);
+    return { ...w, id };
+  });
   return s;
 }
 
@@ -180,7 +191,7 @@ function applySnapshot(raw, keepSelection = true) {
   state = next;
   lastSnapshot = snapshot();
   diagram.setState(state);
-  if (lab3d) lab3d.setState(state, true);
+  if (lab3d && currentView === '3d') lab3d.setState(state, true);
   plotter?.setComponents(state.components);
   renderAll();
   persist();
@@ -198,8 +209,9 @@ function commit(reason = 'change') {
   updateMeta();
   updateHistoryButtons();
   plotter?.setComponents(state.components);
-  renderInspector();
   simulateNow(true);
+  diagram.render();
+  renderInspector();
   sync3D(state.selected);
   if (reason === 'toggle-switch') setToolHint('开关状态已切换');
 }
@@ -307,7 +319,7 @@ function simulateNow(force = false) {
   }
   if (sim) {
     diagram.setSimulation(sim);
-    if (lab3d) lab3d.setSimulation(sim);
+    if (lab3d && currentView === '3d') lab3d.setSimulation(sim);
     updateReadings();
     updateInspectorLive();
   }
@@ -911,7 +923,7 @@ function handle3DComponentClick(id) {
 }
 
 function sync3D(force = false) {
-  if (!lab3d) return;
+  if (!lab3d || currentView !== '3d') return;
   lab3d.setState(state, force);
   lab3d.setSimulation(sim);
   lab3d.setSelected(state.selected);
@@ -1022,6 +1034,9 @@ function setView(view, { silent = false } = {}) {
   if (view === '3d') {
     ensure3D().then((instance) => {
       if (!instance || currentView !== '3d') return;
+      instance.setState(state);
+      instance.setSimulation(sim);
+      instance.setSelected(state.selected);
       requestAnimationFrame(() => {
         instance.show();
         instance.resize();
@@ -1118,9 +1133,10 @@ function setTool(tool, silent = false) {
       tool === 'wire'
         ? '点击第一个接线柱，再点击目标接线柱'
         : tool === 'delete'
-          ? '点击元件或导线以移除'
+          ? '删除模式：直接点击元件或导线，无需先选中'
           : '拖动元件开始搭建电路',
     );
+    if (tool === 'delete') showToast('删除模式：直接点击元件或导线，无需先选中');
   }
 }
 
@@ -1141,7 +1157,7 @@ function loadExample(id, reset = false) {
   diagram.setMode('select');
   diagram.resetView();
   setTool('select', true);
-  if (lab3d) lab3d.setState(state, true);
+  if (lab3d && currentView === '3d') lab3d.setState(state, true);
   plotter?.setComponents(state.components, { reset: true });
   updateMeta();
   updateHistoryButtons();
@@ -1378,7 +1394,7 @@ function bindKeyboard() {
 function iconSvg(type) {
   switch (type) {
     case 'battery':
-      return `<svg viewBox="0 0 48 32"><path d="M3 16h9M36 16h9"/><path d="M12 5v22M18 10v12M24 5v22M30 10v12"/><path d="M12 4v2M24 4v2" opacity=".5"/></svg>`;
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h9M36 16h9"/><path d="M12 10v12M18 5v22M24 10v12M30 5v22"/></svg>`;
     case 'switch':
       return `<svg viewBox="0 0 48 32"><path d="M3 20h10M35 20h10"/><circle cx="15" cy="20" r="2.2"/><circle cx="33" cy="20" r="2.2"/><path d="M17 18 31 9"/><circle cx="31" cy="8" r="2"/></svg>`;
     case 'bulb':

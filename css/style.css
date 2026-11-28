@@ -912,7 +912,21 @@ body[data-view="3d"] .tool-3d {
 }
 
 #circuitBoard[data-mode="delete"] {
-  cursor: not-allowed;
+  cursor: crosshair;
+}
+
+#circuitBoard[data-mode="delete"] .component:hover .comp-symbol {
+  filter: drop-shadow(0 0 8px rgba(255, 117, 102, 0.8));
+  opacity: 0.9;
+}
+
+#circuitBoard[data-mode="delete"] .wire:hover .wire-base {
+  stroke: #e45445;
+  stroke-width: 4.6;
+}
+
+#circuitBoard[data-mode="delete"] .wire:hover .wire-halo {
+  stroke: rgba(255, 117, 102, 0.25);
 }
 
 #circuitBoard.is-zoomed {
