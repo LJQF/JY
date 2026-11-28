@@ -128,7 +128,8 @@ function loadState() {
 function needsExampleLayoutRefresh(parsed) {
   if (parsed.id === 'series' || parsed.id === 'measure') {
     const rh = parsed.components.find((c) => c && c.id === 'rh1');
-    return !!rh && Number(rh.x) === 640;
+    const x = rh ? Number(rh.x) : null;
+    return x === 640 || x === 617;
   }
   if (parsed.id === 'relay') {
     const relay = parsed.components.find((c) => c && c.id === 'relay1');
@@ -250,21 +251,30 @@ function buildPalette() {
     </button>`;
   };
 
+  const switchCard = () => {
+    const def = TYPES.switch;
+    return `<div class="palette-card palette-card-switch" data-type="switch" data-color="${def.accent}" title="添加开关" style="--item-color:${def.accent}">
+      <button class="palette-switch-add" type="button" draggable="true" data-type="switch" aria-label="添加开关">
+        <span class="palette-icon">${iconSvg('switch')}</span>
+        <span class="palette-switch-copy"><b>${def.label}</b><small>${def.en}</small></span>
+      </button>
+      <label class="palette-switch-mini">
+        <span>型号</span>
+        <select id="paletteSwitchType">
+          <option value="spst">单刀单掷</option>
+          <option value="spdt">单刀双掷</option>
+        </select>
+      </label>
+    </div>`;
+  };
+
   root.innerHTML = TYPE_GROUPS.map((group) => {
-    const cards = group.types.filter((type) => TYPES[type]).map(card).join('');
-    const switchOption =
-      group.id === 'control'
-        ? `<label class="palette-switch-model">
-            <span>开关型号</span>
-            <select id="paletteSwitchType">
-              <option value="spst">单刀单掷 SPST</option>
-              <option value="spdt">单刀双掷 SPDT</option>
-            </select>
-          </label>`
-        : '';
+    const cards = group.types
+      .filter((type) => TYPES[type])
+      .map((type) => (type === 'switch' ? switchCard() : card(type)))
+      .join('');
     return `<section class="palette-group" data-group="${group.id}">
       <div class="palette-group-head"><span>${group.label}</span><small>${group.types.length}</small></div>
-      ${switchOption}
       <div class="palette-grid">${cards}</div>
     </section>`;
   }).join('');
@@ -273,12 +283,14 @@ function buildPalette() {
   if (count) count.textContent = String(TYPE_ORDER.length).padStart(2, '0');
 
   for (const el of $$('.palette-card', root)) {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.palette-switch-mini, select')) return;
       const type = el.dataset.type;
       const spot = diagram.findFreeSpot(type);
       addComponent(type, spot.x, spot.y, type === 'switch' ? { switchType: defaultSwitchType } : {});
     });
-    el.addEventListener('dragstart', (e) => {
+    const dragEl = el.matches('[draggable="true"]') ? el : el.querySelector('[draggable="true"]');
+    dragEl?.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/x-component', el.dataset.type);
       e.dataTransfer.effectAllowed = 'copy';
     });

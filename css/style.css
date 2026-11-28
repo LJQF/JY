@@ -508,6 +508,89 @@ body.is-muted .icon-btn .icon-sound-off {
   gap: 8px;
 }
 
+.palette-card.palette-card-switch {
+  grid-column: span 2;
+  min-height: 76px;
+  padding: 8px 9px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.palette-card.palette-card-switch::after {
+  display: none;
+}
+
+.palette-switch-add {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.palette-card-switch .palette-switch-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.palette-card-switch .palette-switch-copy b {
+  color: #d8e3e3;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.2;
+}
+
+.palette-card-switch .palette-switch-copy small {
+  position: static;
+  max-width: 100%;
+  overflow: hidden;
+  color: rgba(142, 160, 165, 0.55);
+  font-size: 6.5px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-card-switch .palette-switch-mini {
+  display: flex;
+  width: 78px;
+  flex: 0 0 78px;
+  flex-direction: column;
+  gap: 3px;
+  color: rgba(161, 186, 190, 0.62);
+  font-size: 7px;
+  letter-spacing: 0.04em;
+}
+
+.palette-card-switch .palette-switch-mini > span {
+  font-size: 7px;
+  text-align: left;
+}
+
+.palette-card-switch .palette-switch-mini select {
+  width: 100%;
+  padding: 3px 4px;
+  border: 1px solid rgba(110, 231, 216, 0.18);
+  border-radius: 4px;
+  background: #101c22;
+  color: #bfe9e2;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  outline: none;
+}
+
 .palette-card {
   position: relative;
   min-height: 82px;

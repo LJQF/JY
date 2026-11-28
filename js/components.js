@@ -288,22 +288,24 @@ const SERIES = {
   en: 'SERIES DIMMER',
   note: '移动滑片，观察电流与灯泡亮度的变化。',
   components: [
-    makeComponent('battery', 'bat1', 170, 480, { voltage: 6 }, 0),
-    makeComponent('switch', 'sw1', 390, 480, { closed: true }, 0),
-    makeComponent('rheostat', 'rh1', 617, 480, { value: 12 }, 0),
-    makeComponent('ammeter', 'am1', 640, 160, { range: 0.6 }, 0),
-    makeComponent('bulb', 'lamp1', 850, 160, {}, 0),
+    makeComponent('rheostat', 'rh1', 220, 160, { value: 12 }, 0),
+    makeComponent('ammeter', 'am1', 540, 160, { range: 0.6 }, 0),
+    makeComponent('bulb', 'lamp1', 820, 160, {}, 0),
+    makeComponent('switch', 'sw1', 220, 480, { closed: true }, 0),
+    makeComponent('battery', 'bat1', 650, 480, { voltage: 6 }, 0),
   ],
   wires: [
-    wire('bat1', 'b', 'sw1', 'a'),
-    wire('sw1', 'b', 'rh1', 'a'),
-    wire('rh1', 'b', 'am1', 'b'),
-    wire('am1', 'a', 'lamp1', 'a'),
-    wire('lamp1', 'b', 'bat1', 'a', [
-      { x: 960, y: 160 },
-      { x: 960, y: 574 },
-      { x: 85, y: 574 },
+    wire('sw1', 'a', 'rh1', 'a', [
+      { x: 80, y: 480 },
+      { x: 80, y: 160 },
     ]),
+    wire('rh1', 'b', 'am1', 'a'),
+    wire('am1', 'b', 'lamp1', 'a'),
+    wire('lamp1', 'b', 'bat1', 'b', [
+      { x: 883, y: 160 },
+      { x: 883, y: 480 },
+    ]),
+    wire('sw1', 'b', 'bat1', 'a'),
   ],
 };
 
@@ -314,30 +316,32 @@ const MEASURE = {
   en: 'V–A CHARACTERISTIC',
   note: '电压表并联在小灯泡两端，电流表串联在干路中。',
   components: [
-    makeComponent('battery', 'bat1', 170, 480, { voltage: 6 }, 0),
-    makeComponent('switch', 'sw1', 390, 480, { closed: true }, 0),
-    makeComponent('rheostat', 'rh1', 617, 480, { value: 12 }, 0),
-    makeComponent('ammeter', 'am1', 640, 160, { range: 0.6 }, 0),
+    makeComponent('switch', 'sw1', 200, 160, { closed: true }, 0),
+    makeComponent('rheostat', 'rh1', 430, 160, { value: 12 }, 0),
+    makeComponent('ammeter', 'am1', 650, 160, { range: 0.6 }, 0),
     makeComponent('bulb', 'lamp1', 850, 160, {}, 0),
-    makeComponent('voltmeter', 'vm1', 850, 350, { range: 3 }, 0),
+    makeComponent('battery', 'bat1', 380, 480, { voltage: 6 }, 0),
+    makeComponent('voltmeter', 'vm1', 850, 380, { range: 3 }, 0),
   ],
   wires: [
-    wire('bat1', 'b', 'sw1', 'a'),
+    wire('sw1', 'a', 'bat1', 'a', [
+      { x: 80, y: 160 },
+      { x: 80, y: 480 },
+    ]),
     wire('sw1', 'b', 'rh1', 'a'),
-    wire('rh1', 'b', 'am1', 'b'),
-    wire('am1', 'a', 'lamp1', 'a'),
-    wire('lamp1', 'b', 'bat1', 'a', [
+    wire('rh1', 'b', 'am1', 'a'),
+    wire('am1', 'b', 'lamp1', 'a'),
+    wire('lamp1', 'b', 'bat1', 'b', [
       { x: 960, y: 160 },
-      { x: 960, y: 574 },
-      { x: 85, y: 574 },
+      { x: 960, y: 480 },
     ]),
     wire('lamp1', 'a', 'vm1', 'a', [
-      { x: 786, y: 160 },
-      { x: 786, y: 350 },
+      { x: 782, y: 160 },
+      { x: 782, y: 380 },
     ]),
     wire('lamp1', 'b', 'vm1', 'b', [
-      { x: 930, y: 160 },
-      { x: 930, y: 350 },
+      { x: 918, y: 160 },
+      { x: 918, y: 380 },
     ]),
   ],
 };
