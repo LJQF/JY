@@ -394,7 +394,7 @@ export class Diagram2D {
         <rect x="${sx - 8}" y="-40" width="16" height="8" rx="3" fill="#f0b45c" stroke="${INK}" stroke-width="1.4"/>
       </g>
       <text x="0" y="30" text-anchor="middle" class="symbol-note">${formatNum(val, 0)} Ω / ${formatNum(max, 0)} Ω</text>
-      <text x="0" y="-48" text-anchor="middle" class="symbol-note">0 — 20 Ω</text>
+      <text x="0" y="-48" text-anchor="middle" class="symbol-note">0 — ${formatNum(max, 0)} Ω</text>
     </g>`;
   }
 

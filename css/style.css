@@ -2598,6 +2598,39 @@ body[data-view="3d"] .tool-3d {
   font-weight: 500;
 }
 
+.max-r-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.max-r-field input {
+  width: 74px;
+  height: 28px;
+  padding: 4px 7px;
+  border: 1px solid rgba(167, 206, 212, 0.2);
+  border-radius: 6px;
+  background: rgba(5, 15, 22, 0.85);
+  color: #e7dcc4;
+  font-family: var(--mono);
+  font-size: 11px;
+  outline: none;
+}
+
+.max-r-field input:focus {
+  border-color: rgba(89, 229, 214, 0.55);
+}
+
+.max-r-field > span {
+  color: rgba(183, 201, 199, 0.7);
+  font-size: 10px;
+}
+
+.max-r-field .tiny-btn {
+  height: 28px;
+}
+
 .range-wrap {
   margin-top: 10px;
 }

@@ -647,16 +647,24 @@ function controlsFor(comp) {
         <div class="range-scale"><span>0%</span><span>额定 2.5 V / 0.3 A</span></div>
       </div>`;
     case 'rheostat': {
-      const max = Number(comp.props.maxR) || 20;
-      const v = Number(comp.props.value) || 0;
+      const max = Math.max(1, Number(comp.props.maxR) || 20);
+      const v = Math.max(0, Math.min(max, Number(comp.props.value) || 0));
+      const quickValues = [...new Set([0, max * 0.25, max * 0.5, max * 0.75, max].map((x) => Math.round(x)))];
       return `<div class="control-block">
-        <div class="control-label"><span>接入电阻</span><b id="insPropLabel">${formatNumber(v, 0)} Ω</b></div>
+        <div class="control-label"><span>最大阻值</span><b>${formatNumber(max, 0)} Ω</b></div>
+        <div class="max-r-field">
+          <input type="number" data-max-r min="1" max="200" step="1" value="${max}" aria-label="滑动变阻器最大阻值" />
+          <span>Ω</span>
+          <button type="button" class="tiny-btn" data-action="apply-max-r">应用</button>
+        </div>
+        <div class="inline-note">最大阻值可在 1–200 Ω 之间自行设置；调小后接入阻值会自动限制在新范围内。</div>
+        <div class="control-label" style="margin-top:14px"><span>接入电阻</span><b id="insPropLabel">${formatNumber(v, 0)} Ω</b></div>
         <div class="range-wrap">
           <input type="range" data-prop="value" min="0" max="${max}" step="0.5" value="${v}" aria-label="接入电阻" style="--fill:${pct(v, 0, max)}%" />
           <div class="range-scale"><span>0 Ω</span><span>${max} Ω</span></div>
         </div>
         <div class="segmented" data-quick="value">
-          ${[0, 5, 10, 15, 20].map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
+          ${quickValues.map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
         </div>
       </div>`;
     }
@@ -814,6 +822,23 @@ function bindInspector(comp) {
       queueSimulation();
     });
     range.addEventListener('change', () => commit('adjust'));
+  }
+
+  const maxInput = $('[data-max-r]', body);
+  if (maxInput) {
+    const applyMaxR = () => {
+      const next = Math.round(clamp(Number(maxInput.value) || 20, 1, 200));
+      if (next === Number(comp.props.maxR)) {
+        maxInput.value = next;
+        return;
+      }
+      comp.props.maxR = next;
+      comp.props.value = Math.min(Number(comp.props.value) || 0, next);
+      commit('rheostat-max');
+      showToast(`滑动变阻器最大阻值已设为 ${next} Ω`);
+    };
+    maxInput.addEventListener('change', applyMaxR);
+    $('[data-action="apply-max-r"]', body)?.addEventListener('click', applyMaxR);
   }
 
   for (const btn of $$('[data-quick] button', body)) {

@@ -408,7 +408,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -834,6 +834,7 @@ export class Lab3D {
 
   makeRheostat(comp) {
     const g = new THREE.Group();
+    const maxR = Number(comp.props.maxR) || 20;
     const base = new THREE.Mesh(
       new RoundedBoxGeometry(1.68, 0.15, 0.66, 3, 0.045),
       new THREE.MeshStandardMaterial({ color: 0x1a2832, roughness: 0.5, metalness: 0.28 }),
@@ -900,7 +901,7 @@ export class Lab3D {
       g.add(post);
     }
 
-    const labelTex = this.makeTextTexture('20Ω  2A', '#e9d4ad', 'rgba(10,18,24,.7)', 512, 96);
+    const labelTex = this.makeTextTexture(`${maxR}Ω  2A`, '#e9d4ad', 'rgba(10,18,24,.7)', 512, 96);
     labelTex.colorSpace = THREE.SRGBColorSpace;
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.72, 0.13),
@@ -909,7 +910,6 @@ export class Lab3D {
     label.position.set(0, 0.1, 0.34);
     g.add(label);
 
-    const maxR = Number(comp.props.maxR) || 20;
     const initial = THREE.MathUtils.clamp((Number(comp.props.value) || 0) / maxR, 0, 1);
     slider.position.x = -0.42 + initial * 0.84;
 

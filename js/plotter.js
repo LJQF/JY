@@ -6,6 +6,7 @@ const METRICS = {
   U: { label: '电压', unit: 'V', title: '电压 / V' },
   I: { label: '电流', unit: 'A', title: '电流 / A' },
   P: { label: '功率', unit: 'W', title: '功率 / W' },
+  R: { label: '接入电阻', unit: 'Ω', title: '接入电阻 / Ω' },
 };
 const METRIC_ORDER = ['U', 'I', 'P'];
 const COLORS = [
@@ -158,11 +159,13 @@ export class Plotter {
     for (const comp of this.components) {
       const d = sim.byId[comp.id];
       if (!d) continue;
-      data[comp.id] = {
+      const datum = {
         U: Math.abs(Number(d.u) || 0),
         I: Math.abs(Number(d.i) || 0),
         P: Math.abs(Number(d.p) || 0),
       };
+      if (comp.type === 'rheostat') datum.R = Math.max(0, Number(comp.props.value) || 0);
+      data[comp.id] = datum;
     }
     this.samples.push({ t: this.time, data });
     const cutoff = this.time - MAX_AGE;
@@ -224,6 +227,7 @@ export class Plotter {
     const [id, metric] = key.split('|');
     const comp = this.components.find((c) => c.id === id);
     if (!comp || !METRICS[metric]) return null;
+    if (metric === 'R' && comp.type !== 'rheostat') return null;
     return {
       key,
       id,
@@ -245,7 +249,8 @@ export class Plotter {
     for (const comp of this.components) {
       const name = this.displayName(comp);
       blocks.push(`<optgroup label="${escapeHtml(name)}">`);
-      for (const metric of METRIC_ORDER) {
+      const metrics = comp.type === 'rheostat' ? [...METRIC_ORDER, 'R'] : METRIC_ORDER;
+      for (const metric of metrics) {
         const key = `${comp.id}|${metric}`;
         blocks.push(
           `<option value="${key}">${METRICS[metric].label} ${metric} / ${METRICS[metric].unit}</option>`,
