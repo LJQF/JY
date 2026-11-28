@@ -1,0 +1,726 @@
+/* 2D 电路图：绘制、拖拽、端口接线、删除与实时状态 */
+
+import {
+  BOARD,
+  TYPES,
+  componentBounds,
+  terminalPoint,
+  terminalNormal,
+  terminalLocal,
+} from './components.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const INK = '#24313c';
+const PAPER = '#f8f3e7';
+const MUTED = '#6f7a80';
+const ACCENT = '#129a91';
+
+let uidCounter = 0;
+const uid = (prefix = 'id') => `${prefix}${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
+
+export class Diagram2D {
+  constructor(svg, options) {
+    this.svg = svg;
+    this.state = null;
+    this.sim = null;
+    this.options = options;
+    this.mode = 'select';
+    this.pending = null;
+    this.drag = null;
+    this.hoverPoint = { x: 0, y: 0 };
+    this.spaceDown = false;
+    this.renderQueued = false;
+    this.bindEvents();
+  }
+
+  setState(state) {
+    this.state = state;
+    this.render();
+  }
+
+  setSimulation(sim) {
+    this.sim = sim;
+    this.updateDynamic();
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.pending = null;
+    this.svg.dataset.mode = mode;
+    this.render();
+  }
+
+  render() {
+    if (!this.state) return;
+    const s = this.state;
+    const selected = s.selected;
+    const parts = [];
+    parts.push(this.defs());
+    parts.push(this.background());
+    parts.push('<g class="wire-layer">');
+    for (const w of s.wires) parts.push(this.wireMarkup(w, selected));
+    parts.push('</g>');
+    parts.push('<g class="component-layer">');
+    for (const c of s.components) parts.push(this.componentMarkup(c, selected));
+    parts.push('</g>');
+    parts.push(`<g class="label-layer">${this.labelsMarkup()}</g>`);
+    parts.push('<g class="overlay-layer">');
+    if (selected && selected.kind === 'component') {
+      const comp = s.components.find((c) => c.id === selected.id);
+      if (comp) parts.push(this.selectionMarkup(comp));
+    }
+    parts.push(this.previewMarkup());
+    parts.push(this.boardFurniture());
+    parts.push('</g>');
+    this.svg.innerHTML = parts.join('');
+    this.updateDynamic();
+    this.bindDynamic();
+  }
+
+  defs() {
+    return `
+    <defs>
+      <pattern id="gridMinor" width="20" height="20" patternUnits="userSpaceOnUse">
+        <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#dcd5c4" stroke-width="0.8" opacity="0.72"/>
+      </pattern>
+      <pattern id="gridMajor" width="100" height="100" patternUnits="userSpaceOnUse">
+        <rect width="100" height="100" fill="url(#gridMinor)"/>
+        <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#cec6b2" stroke-width="1.15" opacity="0.65"/>
+      </pattern>
+      <radialGradient id="paperLight" cx="45%" cy="38%" r="75%">
+        <stop offset="0%" stop-color="#fdf9ef"/>
+        <stop offset="68%" stop-color="#f7f1e3"/>
+        <stop offset="100%" stop-color="#eee5d2"/>
+      </radialGradient>
+      <radialGradient id="bulbGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#ffdf7b" stop-opacity="0.9"/>
+        <stop offset="38%" stop-color="#ffc94f" stop-opacity="0.42"/>
+        <stop offset="100%" stop-color="#ffc94f" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="relayField" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#63d9ff" stop-opacity="0.16"/>
+        <stop offset="100%" stop-color="#63d9ff" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="softShadow" x="-30%" y="-30%" width="160%" height="180%">
+        <feDropShadow dx="0" dy="2.2" stdDeviation="2.4" flood-color="#584b33" flood-opacity="0.18"/>
+      </filter>
+      <filter id="glowSoft" x="-80%" y="-80%" width="260%" height="260%">
+        <feGaussianBlur stdDeviation="3.2" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <marker id="wireArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#e7a63a"/>
+      </marker>
+    </defs>`;
+  }
+
+  background() {
+    return `
+      <rect x="0" y="0" width="${BOARD.w}" height="${BOARD.h}" rx="20" fill="url(#paperLight)"/>
+      <rect x="0" y="0" width="${BOARD.w}" height="${BOARD.h}" rx="20" fill="url(#gridMajor)"/>
+      <rect x="14" y="14" width="${BOARD.w - 28}" height="${BOARD.h - 28}" rx="14" fill="none" stroke="#b9ad94" stroke-width="1" stroke-dasharray="1 7" opacity="0.55"/>
+    `;
+  }
+
+  boardFurniture() {
+    const active = this.sim?.active;
+    return `
+      <g class="board-meta" pointer-events="none">
+        <text x="32" y="43" class="board-kicker">PHYSICS LAB · CIRCUIT SHEET</text>
+        <text x="32" y="60" class="board-sub">2D 电路图 / GRID 20</text>
+        <g transform="translate(${BOARD.w - 206} 40)">
+          <circle cx="7" cy="5" r="3.5" fill="${active ? '#179a8e' : '#a49a86'}"/>
+          <text x="18" y="9" class="board-status">${active ? 'LIVE CIRCUIT' : 'AWAITING CLOSURE'}</text>
+        </g>
+        <text x="${BOARD.w - 32}" y="${BOARD.h - 26}" text-anchor="end" class="board-watermark">ELECTRICITY · 01</text>
+        <path d="M 28 ${BOARD.h - 44} L 28 ${BOARD.h - 32} L 40 ${BOARD.h - 32}" fill="none" stroke="#b9ad94" stroke-width="1.2"/>
+      </g>`;
+  }
+
+  selectionMarkup(comp) {
+    const b = componentBounds(comp);
+    const m = 10;
+    const x = b.x - m;
+    const y = b.y - m;
+    const w = b.w + m * 2;
+    const h = b.h + m * 2;
+    return `
+      <g class="selection" pointer-events="none">
+        <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="rgba(18,154,145,0.025)" stroke="${ACCENT}" stroke-width="1.3" stroke-dasharray="5 5"/>
+        <path d="M ${x + 1} ${y + 9} V ${y + 1} H ${x + 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
+        <path d="M ${x + w - 9} ${y + 1} H ${x + w - 1} V ${y + 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
+        <path d="M ${x + 1} ${y + h - 9} V ${y + h - 1} H ${x + 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
+        <path d="M ${x + w - 9} ${y + h - 1} H ${x + w - 1} V ${y + h - 9}" fill="none" stroke="${ACCENT}" stroke-width="2"/>
+      </g>`;
+  }
+
+  previewMarkup() {
+    if (!this.pending) return '';
+    const comp = this.state.components.find((c) => c.id === this.pending.c);
+    if (!comp) return '';
+    const p = terminalPoint(comp, this.pending.t);
+    if (!p) return '';
+    const hover = this.hoverPoint;
+    const midX = (p.x + hover.x) / 2;
+    const d = `M ${p.x} ${p.y} L ${midX} ${p.y} L ${midX} ${hover.y} L ${hover.x} ${hover.y}`;
+    return `<g class="wire-preview" pointer-events="none">
+      <path d="${d}" fill="none" stroke="#129a91" stroke-width="2" stroke-dasharray="5 5" opacity="0.8"/>
+      <circle cx="${hover.x}" cy="${hover.y}" r="4" fill="#129a91" opacity="0.85"/>
+    </g>`;
+  }
+
+  wireMarkup(wire, selected) {
+    const a = this.state.components.find((c) => c.id === wire.a.c);
+    const b = this.state.components.find((c) => c.id === wire.b.c);
+    if (!a || !b) return '';
+    const path = this.wirePath(wire);
+    if (!path) return '';
+    const sel = selected?.kind === 'wire' && selected.id === wire.id;
+    const active = !!this.sim?.active;
+    return `<g class="wire ${sel ? 'is-selected' : ''}" data-wire="${wire.id}">
+      <path d="${path}" class="wire-halo" fill="none" stroke="#fffdf7" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${path}" class="wire-base" fill="none" stroke="${sel ? ACCENT : '#33414d'}" stroke-width="${sel ? 3.8 : 3}" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${path}" class="wire-flow" fill="none" stroke="#e9a534" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13" opacity="${active ? 0.9 : 0}" style="--flow-duration:${this.flowDuration()}s"/>
+    </g>`;
+  }
+
+  flowDuration() {
+    const i = Math.abs(this.sim?.mainCurrent || 0);
+    if (i < 0.01) return 3;
+    return Math.max(0.32, Math.min(2.2, 0.85 / Math.max(i, 0.04)));
+  }
+
+  wirePath(wire) {
+    const a = this.state.components.find((c) => c.id === wire.a.c);
+    const b = this.state.components.find((c) => c.id === wire.b.c);
+    if (!a || !b) return null;
+    const p0 = terminalPoint(a, wire.a.t);
+    const p1 = terminalPoint(b, wire.b.t);
+    if (!p0 || !p1) return null;
+    const n0 = terminalNormal(a, wire.a.t);
+    const n1 = terminalNormal(b, wire.b.t);
+    const q0 = { x: p0.x + n0.x * 15, y: p0.y + n0.y * 15 };
+    const q1 = { x: p1.x + n1.x * 15, y: p1.y + n1.y * 15 };
+    let points;
+    if (Array.isArray(wire.via) && wire.via.length) {
+      points = [p0, q0, ...wire.via.map((v) => ({ x: v.x, y: v.y })), q1, p1];
+    } else {
+      points = [p0, q0];
+      const dx = q1.x - q0.x;
+      const dy = q1.y - q0.y;
+      if (Math.abs(dx) > 1.5 && Math.abs(dy) > 1.5) {
+        const horizontalFirst = Math.abs(n0.x) > 0.5 && Math.abs(n1.x) > 0.5;
+        if (horizontalFirst) {
+          const mx = (q0.x + q1.x) / 2;
+          points.push({ x: mx, y: q0.y }, { x: mx, y: q1.y });
+        } else {
+          const my = (q0.y + q1.y) / 2;
+          points.push({ x: q0.x, y: my }, { x: q1.x, y: my });
+        }
+      }
+      points.push(q1, p1);
+    }
+    return roundedPath(points, 11);
+  }
+
+  componentMarkup(comp, selected) {
+    const def = TYPES[comp.type];
+    const sel = selected?.kind === 'component' && selected.id === comp.id;
+    const terminalMarkup = def.terminals
+      .map((t) => {
+        const pending = this.pending?.c === comp.id && this.pending?.t === t.id;
+        return `<g class="terminal ${pending ? 'is-pending' : ''}" data-comp="${comp.id}" data-term="${t.id}" transform="translate(${t.x} ${t.y})" aria-label="接线柱 ${t.id}">
+          <circle class="terminal-hit" r="11" fill="transparent"/>
+          <circle class="terminal-ring" r="5.4" fill="${PAPER}" stroke="${INK}" stroke-width="1.7"/>
+          <circle class="terminal-core" r="2.1" fill="${pending ? ACCENT : INK}"/>
+          ${t.sym ? `<text x="0" y="-10" text-anchor="middle" class="terminal-sym">${t.sym}</text>` : ''}
+        </g>`;
+      })
+      .join('');
+    return `<g class="component type-${comp.type} ${sel ? 'is-selected' : ''}" data-comp="${comp.id}" transform="translate(${comp.x} ${comp.y}) rotate(${comp.rot})">
+      <rect class="comp-hit" x="${-def.w / 2 - 8}" y="${-def.h / 2 - 8}" width="${def.w + 16}" height="${def.h + 16}" rx="14" fill="transparent"/>
+      <g class="comp-symbol" filter="url(#softShadow)">
+        ${this.symbolMarkup(comp)}
+      </g>
+      ${terminalMarkup}
+    </g>`;
+  }
+
+  symbolMarkup(comp) {
+    switch (comp.type) {
+      case 'battery':
+        return this.batterySymbol(comp);
+      case 'switch':
+        return this.switchSymbol(comp);
+      case 'bulb':
+        return this.bulbSymbol(comp);
+      case 'rheostat':
+        return this.rheostatSymbol(comp);
+      case 'ammeter':
+        return this.meterSymbol(comp, 'A');
+      case 'voltmeter':
+        return this.meterSymbol(comp, 'V');
+      case 'relay':
+        return this.relaySymbol(comp);
+      case 'bell':
+        return this.bellSymbol(comp);
+      default:
+        return '';
+    }
+  }
+
+  batterySymbol(comp) {
+    const v = Number(comp.props.voltage) || 6;
+    return `<g>
+      <path d="M -70 0 H -30 M 30 0 H 70" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <g stroke="${INK}" fill="none" stroke-linecap="round">
+        <path d="M -24 -9 V 9" stroke-width="4.4"/>
+        <path d="M -13 -20 V 20" stroke-width="2.1"/>
+        <path d="M -2 -9 V 9" stroke-width="4.4"/>
+        <path d="M 9 -20 V 20" stroke-width="2.1"/>
+        <path d="M 20 -9 V 9" stroke-width="4.4"/>
+      </g>
+      <text x="-4" y="-30" text-anchor="middle" class="symbol-value">${formatNum(v, v % 1 ? 1 : 0)} V</text>
+      <text x="51" y="-5" text-anchor="middle" class="polarity">+</text>
+      <text x="-51" y="-5" text-anchor="middle" class="polarity">−</text>
+    </g>`;
+  }
+
+  switchSymbol(comp) {
+    const closed = !!comp.props.closed;
+    return `<g>
+      <path d="M -62 0 H -24 M 24 0 H 62" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <circle cx="-24" cy="0" r="4.2" fill="${PAPER}" stroke="${INK}" stroke-width="2"/>
+      <circle cx="24" cy="0" r="4.2" fill="${PAPER}" stroke="${INK}" stroke-width="2"/>
+      <path d="M -21 -2 L 21 -2" stroke="${INK}" stroke-width="5.2" stroke-linecap="round" opacity="${closed ? 1 : 0}"/>
+      <g class="switch-open" opacity="${closed ? 0 : 1}">
+        <path d="M -21 -2 L 9 -32" stroke="${INK}" stroke-width="4.6" stroke-linecap="round"/>
+        <circle cx="9" cy="-32" r="4" fill="#f0b45c" stroke="${INK}" stroke-width="1.5"/>
+      </g>
+      <path d="M 0 16 H 40" stroke="#b9ad94" stroke-width="1" stroke-dasharray="2 3" opacity="0.7"/>
+    </g>`;
+  }
+
+  bulbSymbol(comp) {
+    return `<g>
+      <path d="M -48 0 H -31 M 31 0 H 48" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <circle class="bulb-glow" cx="0" cy="0" r="43" fill="url(#bulbGlow)" opacity="0"/>
+      <circle class="bulb-body" cx="0" cy="0" r="30" fill="${PAPER}" stroke="${INK}" stroke-width="2.6"/>
+      <path d="M -18.5 -18.5 L 18.5 18.5 M 18.5 -18.5 L -18.5 18.5" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>
+      <circle cx="0" cy="0" r="30" fill="none" stroke="#e6b84e" stroke-width="1" opacity="0.5"/>
+    </g>`;
+  }
+
+  rheostatSymbol(comp) {
+    const max = Math.max(Number(comp.props.maxR) || 20, 1);
+    const val = Math.max(0, Math.min(max, Number(comp.props.value) || 0));
+    const sx = -32 + (val / max) * 64;
+    return `<g>
+      <path d="M -76 0 H -44 M 44 0 H 76" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <rect x="-44" y="-16" width="88" height="32" rx="5" fill="${PAPER}" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M -34 8 L -26 -8 L -18 8 L -10 -8 L -2 8 L 6 -8 L 14 8 L 22 -8 L 30 8 L 38 -8" fill="none" stroke="#6e7d84" stroke-width="1.35" stroke-linejoin="round"/>
+      <path d="M -30 -26 L 30 -4" stroke="#b47937" stroke-width="2.2" marker-end="url(#wireArrow)" opacity="0.9"/>
+      <g class="rheostat-slider">
+        <path d="M ${sx} -16 V -34" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+        <rect x="${sx - 8}" y="-40" width="16" height="8" rx="3" fill="#f0b45c" stroke="${INK}" stroke-width="1.4"/>
+      </g>
+      <text x="0" y="30" text-anchor="middle" class="symbol-note">${formatNum(val, 0)} Ω / ${formatNum(max, 0)} Ω</text>
+      <text x="0" y="-48" text-anchor="middle" class="symbol-note">0 — 20 Ω</text>
+    </g>`;
+  }
+
+  meterSymbol(comp, letter) {
+    const range = Number(comp.props.range) || (letter === 'A' ? 0.6 : 3);
+    return `<g>
+      <path d="M -53 0 H -31 M 31 0 H 53" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <circle cx="0" cy="0" r="31" fill="${PAPER}" stroke="${INK}" stroke-width="2.6"/>
+      <circle cx="0" cy="0" r="26" fill="none" stroke="${letter === 'A' ? '#77c7e8' : '#a596ef'}" stroke-width="1" opacity="0.7"/>
+      <text x="0" y="8" text-anchor="middle" class="meter-letter">${letter}</text>
+      <text x="0" y="22" text-anchor="middle" class="symbol-note">${range} ${letter === 'A' ? 'A' : 'V'} DC</text>
+      <text x="-21" y="-14" text-anchor="middle" class="polarity">+</text>
+      <text x="21" y="-14" text-anchor="middle" class="polarity">−</text>
+    </g>`;
+  }
+
+  relaySymbol(comp) {
+    return `<g>
+      <rect x="-86" y="-56" width="172" height="112" rx="12" fill="rgba(100,168,233,0.045)" stroke="#8aa7bc" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <path d="M -96 -30 H -68 M -96 30 H -68 M 68 -30 H 96 M 68 30 H 96" stroke="${INK}" stroke-width="2.4" fill="none"/>
+      <g class="relay-contact">
+        <path d="M -68 -30 H -30 M 30 -30 H 68" stroke="${INK}" stroke-width="2.3" fill="none"/>
+        <circle cx="-30" cy="-30" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
+        <circle cx="30" cy="-30" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
+        <path class="contact-lever closed" d="M -27 -32 L 27 -32" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
+        <path class="contact-lever open" d="M -27 -32 L 7 -49" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
+        <text x="0" y="-45" text-anchor="middle" class="symbol-note">常开触点 K</text>
+      </g>
+      <g class="relay-coil">
+        <path d="M -68 30 H -48 M 48 30 H 68" stroke="${INK}" stroke-width="2.3" fill="none"/>
+        <rect x="-48" y="18" width="96" height="24" rx="3" fill="${PAPER}" stroke="${INK}" stroke-width="2.1"/>
+        <path d="M -36 20 V 40 M -24 20 V 40 M -12 20 V 40 M 0 20 V 40 M 12 20 V 40 M 24 20 V 40 M 36 20 V 40" stroke="#7a8790" stroke-width="1.2"/>
+        <path d="M 0 18 V -6" stroke="${INK}" stroke-width="1.6" stroke-dasharray="3 3"/>
+        <path d="M -6 -6 H 6" stroke="${INK}" stroke-width="2"/>
+        <text x="0" y="12" text-anchor="middle" class="symbol-note">线圈 C</text>
+      </g>
+      <text x="-82" y="-39" class="terminal-inline">K</text>
+      <text x="-82" y="45" class="terminal-inline">C</text>
+    </g>`;
+  }
+
+  bellSymbol(comp) {
+    return `<g>
+      <path d="M -58 0 H -29 M 29 0 H 58" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <path d="M -27 18 H 27" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path d="M -24 16 V 2 Q -23 -25 0 -30 Q 23 -25 24 2 V 16" fill="${PAPER}" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M -20 4 Q 0 -8 20 4" fill="none" stroke="#b9ad94" stroke-width="1.2"/>
+      <circle cx="0" cy="12" r="5.5" fill="#e9b54e" stroke="${INK}" stroke-width="1.8"/>
+      <path d="M 0 17 V 24" stroke="${INK}" stroke-width="2"/>
+      <g class="bell-wave" fill="none" stroke="#e5a43c" stroke-width="2" stroke-linecap="round">
+        <path d="M 34 -10 Q 42 -1 34 8"/>
+        <path d="M 43 -20 Q 55 -1 43 18"/>
+      </g>
+      <text x="0" y="-40" text-anchor="middle" class="symbol-note">电铃</text>
+    </g>`;
+  }
+
+  labelsMarkup() {
+    if (!this.state) return '';
+    return this.state.components
+      .map((c) => {
+        const b = componentBounds(c);
+        const d = this.sim?.byId[c.id];
+        const value = this.valueLabel(c, d);
+        return `<g class="comp-label" data-label="${c.id}" transform="translate(${c.x} ${b.y + b.h + 22})" pointer-events="none">
+          <text class="comp-name" text-anchor="middle">${TYPES[c.type].label}</text>
+          <text class="comp-value" y="15" text-anchor="middle">${value}</text>
+        </g>`;
+      })
+      .join('');
+  }
+
+  valueLabel(comp, d) {
+    if (!d) return '待测量';
+    switch (comp.type) {
+      case 'battery':
+        return `${formatNum(Math.abs(d.u), 2)} V`;
+      case 'switch':
+        return comp.props.closed ? '闭合' : '断开';
+      case 'bulb':
+        return `${formatNum(Math.abs(d.i), 2)} A · ${Math.round((d.brightness || 0) * 100)}%`;
+      case 'rheostat':
+        return `${formatNum(comp.props.value, 0)} Ω · ${formatNum(Math.abs(d.i), 2)} A`;
+      case 'ammeter':
+        return `${formatNum(Math.abs(d.reading || 0), 2)} A`;
+      case 'voltmeter':
+        return `${formatNum(Math.abs(d.reading || 0), 2)} V`;
+      case 'relay':
+        return d.engaged ? '吸合 · 触点闭合' : '释放 · 触点断开';
+      case 'bell':
+        return d.ringing ? '响铃中' : '待机';
+      default:
+        return '';
+    }
+  }
+
+  updateDynamic() {
+    if (!this.state) return;
+    const live = !!this.sim?.active;
+    this.svg.classList.toggle('is-live', live);
+    for (const flow of this.svg.querySelectorAll('.wire-flow')) {
+      flow.setAttribute('opacity', live ? '0.9' : '0');
+    }
+    for (const c of this.state.components) {
+      const g = this.svg.querySelector(`[data-comp="${cssEscape(c.id)}"]`);
+      if (!g) continue;
+      const d = this.sim?.byId[c.id];
+      if (!d) continue;
+      if (c.type === 'relay') g.classList.toggle('is-engaged', !!d.engaged);
+      if (c.type === 'bell') g.classList.toggle('is-ringing', !!d.ringing);
+      if (c.type === 'bulb') {
+        const glow = g.querySelector('.bulb-glow');
+        if (glow) {
+          const bright = Math.max(0, Math.min(1, (d.brightness || 0) / 0.9));
+          glow.setAttribute('opacity', (bright * 0.95).toFixed(3));
+          const circle = g.querySelector('.bulb-body');
+          if (circle) circle.setAttribute('fill', bright > 0.03 ? `rgba(255, 229, 143, ${0.2 + bright * 0.72})` : PAPER);
+        }
+      }
+      g.classList.toggle('is-overload', !!d.overload);
+      const label = this.svg.querySelector(`[data-label="${cssEscape(c.id)}"] .comp-value`);
+      if (label) label.textContent = this.valueLabel(c, d);
+    }
+    const status = this.svg.querySelector('.board-status');
+    if (status) status.textContent = live ? 'LIVE CIRCUIT' : 'AWAITING CLOSURE';
+    const dot = this.svg.querySelector('.board-meta circle');
+    if (dot) dot.setAttribute('fill', live ? '#179a8e' : '#a49a86');
+  }
+
+  bindEvents() {
+    this.svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    this.svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    this.svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    this.svg.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    this.svg.addEventListener('pointerleave', () => {
+      if (!this.drag) this.hoverPoint = { x: -1000, y: -1000 };
+    });
+    this.svg.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      this.svg.classList.add('is-dragover');
+    });
+    this.svg.addEventListener('dragleave', () => this.svg.classList.remove('is-dragover'));
+    this.svg.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.svg.classList.remove('is-dragover');
+      const type = e.dataTransfer.getData('text/x-component');
+      if (!TYPES[type]) return;
+      const p = this.toBoard(e.clientX, e.clientY);
+      this.options.onAddComponent?.(type, this.snap(p.x), this.snap(p.y));
+    });
+    this.svg.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  bindDynamic() {
+    // 事件全部委托到 SVG 根节点；这里仅预留动态节点钩子
+  }
+
+  onPointerDown(e) {
+    if (e.button !== 0) return;
+    const target = e.target;
+    const termEl = target.closest?.('.terminal');
+    if (termEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      const c = termEl.dataset.comp;
+      const t = termEl.dataset.term;
+      this.handleTerminal(c, t);
+      return;
+    }
+
+    const compEl = target.closest?.('[data-comp]');
+    if (compEl && compEl.classList.contains('component')) {
+      const comp = this.state.components.find((c) => c.id === compEl.dataset.comp);
+      if (!comp) return;
+      e.preventDefault();
+      if (this.mode === 'delete') {
+        this.options.onDeleteComponent?.(comp.id);
+        return;
+      }
+      this.options.onSelect?.({ kind: 'component', id: comp.id });
+      const p = this.toBoard(e.clientX, e.clientY);
+      this.drag = {
+        id: comp.id,
+        pointerId: e.pointerId,
+        startX: p.x,
+        startY: p.y,
+        origX: comp.x,
+        origY: comp.y,
+        moved: false,
+      };
+      try {
+        this.svg.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      this.svg.classList.add('is-dragging');
+      return;
+    }
+
+    const wireEl = target.closest?.('[data-wire]');
+    if (wireEl) {
+      e.preventDefault();
+      if (this.mode === 'delete') {
+        this.options.onDeleteWire?.(wireEl.dataset.wire);
+      } else {
+        this.options.onSelect?.({ kind: 'wire', id: wireEl.dataset.wire });
+      }
+      return;
+    }
+
+    if (this.pending) {
+      this.pending = null;
+      this.render();
+    }
+    this.options.onSelect?.(null);
+  }
+
+  onPointerMove(e) {
+    const p = this.toBoard(e.clientX, e.clientY);
+    this.hoverPoint = p;
+    if (this.drag) {
+      const comp = this.state.components.find((c) => c.id === this.drag.id);
+      if (!comp) return;
+      const dx = p.x - this.drag.startX;
+      const dy = p.y - this.drag.startY;
+      if (Math.abs(dx) + Math.abs(dy) > 2) this.drag.moved = true;
+      if (!this.drag.moved) return;
+      comp.x = clamp(this.snap(this.drag.origX + dx), 70, BOARD.w - 70);
+      comp.y = clamp(this.snap(this.drag.origY + dy), 70, BOARD.h - 70);
+      this.render();
+      this.options.onLiveChange?.();
+      return;
+    }
+    if (this.pending) {
+      const preview = this.svg.querySelector('.wire-preview');
+      if (preview) {
+        const comp = this.state.components.find((c) => c.id === this.pending.c);
+        const start = comp ? terminalPoint(comp, this.pending.t) : null;
+        if (start) {
+          const mx = (start.x + p.x) / 2;
+          const d = `M ${start.x} ${start.y} L ${mx} ${start.y} L ${mx} ${p.y} L ${p.x} ${p.y}`;
+          preview.querySelector('path').setAttribute('d', d);
+          const dot = preview.querySelector('circle');
+          dot.setAttribute('cx', p.x);
+          dot.setAttribute('cy', p.y);
+        }
+      }
+    }
+  }
+
+  onPointerUp(e) {
+    if (!this.drag) return;
+    const drag = this.drag;
+    const comp = this.state.components.find((c) => c.id === drag.id);
+    this.drag = null;
+    this.svg.classList.remove('is-dragging');
+    try {
+      this.svg.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+    if (!comp) return;
+    if (!drag.moved) {
+      if (comp.type === 'switch') {
+        comp.props.closed = !comp.props.closed;
+        this.options.onCommit?.('toggle-switch');
+        this.render();
+      }
+      return;
+    }
+    comp.x = this.snap(comp.x);
+    comp.y = this.snap(comp.y);
+    this.options.onCommit?.('move');
+    this.render();
+  }
+
+  handleTerminal(compId, termId) {
+    if (this.mode === 'delete') return;
+    if (!this.pending) {
+      this.pending = { c: compId, t: termId };
+      this.options.onHint?.('再点击另一个接线柱，完成导线连接');
+      this.render();
+      return;
+    }
+    if (this.pending.c === compId && this.pending.t === termId) {
+      this.pending = null;
+      this.render();
+      return;
+    }
+    const a = this.pending;
+    const b = { c: compId, t: termId };
+    this.pending = null;
+    if (a.c === b.c) {
+      this.options.onToast?.('同一元件的两个接线柱不能直接短接');
+      this.render();
+      return;
+    }
+    const exists = this.state.wires.some(
+      (w) =>
+        (w.a.c === a.c && w.a.t === a.t && w.b.c === b.c && w.b.t === b.t) ||
+        (w.b.c === a.c && w.b.t === a.t && w.a.c === b.c && w.a.t === b.t),
+    );
+    if (exists) {
+      this.options.onToast?.('这两个接线柱已经连接');
+      this.render();
+      return;
+    }
+    this.state.wires.push({ id: uid('w'), a, b, via: null });
+    this.options.onCommit?.('wire');
+    this.render();
+  }
+
+  snap(v) {
+    return Math.round(v / BOARD.grid) * BOARD.grid;
+  }
+
+  toBoard(clientX, clientY) {
+    const pt = this.svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const m = this.svg.getScreenCTM();
+    if (!m) return { x: 0, y: 0 };
+    const p = pt.matrixTransform(m.inverse());
+    return { x: p.x, y: p.y };
+  }
+
+  findFreeSpot(type) {
+    const def = TYPES[type];
+    const cxStart = 500;
+    const cyStart = 310;
+    for (let ring = 0; ring < 8; ring++) {
+      for (let i = 0; i < 16; i++) {
+        const angle = (i / 16) * Math.PI * 2;
+        const x = clamp(this.snap(cxStart + Math.cos(angle) * ring * 90), 120, BOARD.w - 120);
+        const y = clamp(this.snap(cyStart + Math.sin(angle) * ring * 80), 110, BOARD.h - 110);
+        const box = { x: x - def.w / 2 - 16, y: y - def.h / 2 - 16, w: def.w + 32, h: def.h + 32 };
+        const collision = this.state.components.some((c) => {
+          const b = componentBounds(c);
+          return !(box.x + box.w < b.x || box.x > b.x + b.w || box.y + box.h < b.y || box.y > b.y + b.h);
+        });
+        if (!collision) return { x, y };
+      }
+    }
+    return { x: 500, y: 310 };
+  }
+
+  focusComponent(id) {
+    const el = this.svg.querySelector(`[data-comp="${cssEscape(id)}"]`);
+    if (!el) return;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 650);
+  }
+}
+
+function roundedPath(points, radius = 10) {
+  const pts = [];
+  for (const p of points) {
+    if (!p) continue;
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.4) pts.push({ x: p.x, y: p.y });
+  }
+  if (pts.length < 2) return '';
+  let d = `M ${round(pts[0].x)} ${round(pts[0].y)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    const d1 = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const d2 = Math.hypot(next.x - cur.x, next.y - cur.y);
+    if (d1 < 0.1 || d2 < 0.1) continue;
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    const ax = cur.x + ((prev.x - cur.x) / d1) * r;
+    const ay = cur.y + ((prev.y - cur.y) / d1) * r;
+    const bx = cur.x + ((next.x - cur.x) / d2) * r;
+    const by = cur.y + ((next.y - cur.y) / d2) * r;
+    d += ` L ${round(ax)} ${round(ay)} Q ${round(cur.x)} ${round(cur.y)} ${round(bx)} ${round(by)}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${round(last.x)} ${round(last.y)}`;
+  return d;
+}
+
+function formatNum(v, digits = 2) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0.00';
+  if (Math.abs(n) >= 100) return n.toFixed(0);
+  return n.toFixed(digits);
+}
+
+function round(v) {
+  return Math.round(v * 10) / 10;
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function cssEscape(value) {
+  if (window.CSS && CSS.escape) return CSS.escape(value);
+  return String(value).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+}

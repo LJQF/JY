@@ -1,0 +1,1251 @@
+/* 应用控制器：状态、面板、仿真结果、示例、历史、声音与 3D 联动 */
+
+import {
+  BOARD,
+  TYPES,
+  TYPE_ORDER,
+  componentBounds,
+  cloneExample,
+  makeComponent,
+} from './components.js';
+import { simulate } from './solver.js';
+import { Diagram2D } from './diagram2d.js';
+import { Lab3D } from './lab3d.js';
+
+const STORE_KEY = 'volt-lab.circuit.v1';
+const MAX_HISTORY = 60;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const svg = $('#circuitBoard');
+const toastEl = $('#toast');
+const stageToastEl = $('#stageToast');
+
+let state = loadState();
+let sim = null;
+let diagram = null;
+let lab3d = null;
+let undoStack = [];
+let redoStack = [];
+let lastSnapshot = snapshot();
+let toastTimer = 0;
+let stageToastTimer = 0;
+let simRaf = 0;
+let currentView = '2d';
+let labelsOn = true;
+let soundEnabled = true;
+let audioCtx = null;
+let lastDing = 0;
+let relayWasEngaged = false;
+let threeInitFailed = false;
+
+/* ------------------------------------------------------------------ */
+/* boot                                                                */
+/* ------------------------------------------------------------------ */
+
+init();
+
+function init() {
+  buildPalette();
+  $('#soundBtn').setAttribute('aria-pressed', 'true');
+  diagram = new Diagram2D(svg, {
+    onSelect: (selection) => {
+      state.selected = selection;
+      diagram.render();
+      renderInspector();
+      if (lab3d) lab3d.setSelected(selection);
+    },
+    onCommit: (reason) => commit(reason),
+    onLiveChange: () => simulateNow(),
+    onAddComponent: (type, x, y) => addComponent(type, x, y),
+    onDeleteComponent: (id) => deleteComponent(id),
+    onDeleteWire: (id) => deleteWire(id),
+    onToast: (message) => showToast(message),
+    onHint: (message) => setToolHint(message),
+  });
+  diagram.setState(state);
+  bindChrome();
+  bindKeyboard();
+  updateMeta();
+  updateSampleSelect();
+  updateHistoryButtons();
+  simulateNow(true);
+  renderInspector();
+  setView('2d', { silent: true });
+  setupAudioUnlock();
+  setInterval(() => {
+    if (!soundEnabled || !sim) return;
+    const bell = state.components.find((c) => c.type === 'bell');
+    if (bell && sim.byId[bell.id]?.ringing) {
+      const now = performance.now();
+      if (now - lastDing > 1180) {
+        lastDing = now;
+        playDing();
+      }
+    }
+  }, 160);
+}
+
+/* ------------------------------------------------------------------ */
+/* state                                                               */
+/* ------------------------------------------------------------------ */
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (
+        Array.isArray(parsed.components) &&
+        Array.isArray(parsed.wires) &&
+        parsed.components.every((c) => TYPES[c.type])
+      ) {
+        return normalizeState(parsed);
+      }
+    }
+  } catch (_) {}
+  return normalizeState(cloneExample('series'));
+}
+
+function normalizeState(input) {
+  const fallback = cloneExample('series');
+  const s = {
+    id: input.id || fallback.id,
+    title: input.title || fallback.title,
+    en: input.en || fallback.en,
+    note: input.note || fallback.note,
+    components: Array.isArray(input.components) ? input.components : [],
+    wires: Array.isArray(input.wires) ? input.wires : [],
+    selected: null,
+    mode: 'select',
+  };
+  s.components = s.components
+    .filter((c) => c && TYPES[c.type])
+    .map((c) => ({
+      ...c,
+      x: Number(c.x) || 500,
+      y: Number(c.y) || 310,
+      rot: Number(c.rot) || 0,
+      props: { ...TYPES[c.type].defaults, ...(c.props || {}) },
+    }));
+  s.wires = s.wires.filter((w) => w && w.a && w.b && w.a.c && w.b.c);
+  return s;
+}
+
+function snapshot() {
+  return JSON.stringify({
+    id: state.id,
+    title: state.title,
+    en: state.en,
+    note: state.note,
+    components: state.components.map((c) => ({
+      id: c.id,
+      type: c.type,
+      x: c.x,
+      y: c.y,
+      rot: c.rot,
+      props: c.props,
+    })),
+    wires: state.wires.map((w) => ({ id: w.id, a: w.a, b: w.b, via: w.via || null })),
+  });
+}
+
+function persist() {
+  try {
+    localStorage.setItem(STORE_KEY, snapshot());
+  } catch (_) {}
+}
+
+function applySnapshot(raw, keepSelection = true) {
+  const previousSelection = keepSelection ? state.selected : null;
+  const parsed = JSON.parse(raw);
+  const next = normalizeState(parsed);
+  if (
+    previousSelection?.kind === 'component' &&
+    next.components.some((c) => c.id === previousSelection.id)
+  ) {
+    next.selected = previousSelection;
+  }
+  state = next;
+  lastSnapshot = snapshot();
+  diagram.setState(state);
+  if (lab3d) lab3d.setState(state, true);
+  renderAll();
+  persist();
+}
+
+function commit(reason = 'change') {
+  const current = snapshot();
+  if (current !== lastSnapshot) {
+    undoStack.push(lastSnapshot);
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack = [];
+    lastSnapshot = current;
+  }
+  persist();
+  updateMeta();
+  updateHistoryButtons();
+  renderInspector();
+  simulateNow(true);
+  sync3D(state.selected);
+  if (reason === 'toggle-switch') setToolHint('开关状态已切换');
+}
+
+/* ------------------------------------------------------------------ */
+/* palette                                                             */
+/* ------------------------------------------------------------------ */
+
+function buildPalette() {
+  const root = $('#paletteGrid');
+  root.innerHTML = TYPE_ORDER.map((type, index) => {
+    const def = TYPES[type];
+    return `<button class="palette-card" type="button" draggable="true" data-type="${type}" data-color="${def.accent}" title="添加${def.label}" style="--item-color:${def.accent}">
+      <span class="palette-icon">${iconSvg(type)}</span>
+      <span>${def.label}</span>
+      <small>${def.en}</small>
+    </button>`;
+  }).join('');
+
+  for (const card of $$('.palette-card', root)) {
+    card.addEventListener('click', () => {
+      const type = card.dataset.type;
+      const spot = diagram.findFreeSpot(type);
+      addComponent(type, spot.x, spot.y);
+    });
+    card.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/x-component', card.dataset.type);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+  }
+}
+
+function addComponent(type, x, y, props = {}) {
+  if (!TYPES[type]) return;
+  const id = `c_${type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const comp = makeComponent(type, id, snap(x), snap(y), props);
+  state.components.push(comp);
+  state.selected = { kind: 'component', id };
+  state.mode = 'select';
+  diagram.setMode('select');
+  setTool('select', true);
+  commit('add');
+  diagram.focusComponent(id);
+  showToast(`已添加 ${TYPES[type].label}`);
+}
+
+function duplicateSelected() {
+  if (state.selected?.kind !== 'component') return;
+  const src = state.components.find((c) => c.id === state.selected.id);
+  if (!src) return;
+  const id = `c_${src.type}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const copy = makeComponent(
+    src.type,
+    id,
+    snap(src.x + 40),
+    snap(src.y + 40),
+    { ...src.props },
+    src.rot,
+  );
+  state.components.push(copy);
+  state.selected = { kind: 'component', id };
+  commit('duplicate');
+  diagram.focusComponent(id);
+  showToast(`已复制 ${TYPES[src.type].label}`);
+}
+
+function deleteSelected() {
+  if (!state.selected) return;
+  if (state.selected.kind === 'component') deleteComponent(state.selected.id);
+  else deleteWire(state.selected.id);
+}
+
+function deleteComponent(id) {
+  const comp = state.components.find((c) => c.id === id);
+  if (!comp) return;
+  state.components = state.components.filter((c) => c.id !== id);
+  const before = state.wires.length;
+  state.wires = state.wires.filter((w) => w.a.c !== id && w.b.c !== id);
+  const removedWires = before - state.wires.length;
+  if (state.selected?.kind === 'component' && state.selected.id === id) state.selected = null;
+  commit('delete');
+  showToast(`已移除 ${TYPES[comp.type].label}${removedWires ? ` 与 ${removedWires} 条导线` : ''}`);
+}
+
+function deleteWire(id) {
+  const wire = state.wires.find((w) => w.id === id);
+  if (!wire) return;
+  state.wires = state.wires.filter((w) => w.id !== id);
+  if (state.selected?.kind === 'wire' && state.selected.id === id) state.selected = null;
+  commit('delete-wire');
+  showToast('已移除导线');
+}
+
+/* ------------------------------------------------------------------ */
+/* simulation / display                                                */
+/* ------------------------------------------------------------------ */
+
+function simulateNow(force = false) {
+  try {
+    sim = simulate(state.components, state.wires);
+  } catch (err) {
+    console.error(err);
+    sim = null;
+    showToast('电路求解出现异常，请检查接线');
+  }
+  if (sim) {
+    diagram.setSimulation(sim);
+    if (lab3d) lab3d.setSimulation(sim);
+    updateReadings();
+    updateInspectorLive();
+  }
+  if (force) updateTip();
+}
+
+function queueSimulation() {
+  if (simRaf) return;
+  simRaf = requestAnimationFrame(() => {
+    simRaf = 0;
+    simulateNow();
+  });
+}
+
+function updateReadings() {
+  if (!sim) return;
+  $('#mainCurrent').textContent = formatCurrent(sim.mainCurrent);
+  $('#sourceVoltage').textContent = sim.hasBattery ? formatNumber(sim.sourceVoltage, 2) : '—';
+  $('#loadPower').textContent = formatNumber(sim.loadPower, 2);
+  $('#equivalentR').textContent = sim.equivalentR > 0 ? formatNumber(sim.equivalentR, 1) : '—';
+
+  const ratio = Math.min(100, (sim.mainCurrent / 3) * 100);
+  $('#currentBar').style.width = `${sim.active ? Math.max(1.5, ratio) : 0}%`;
+
+  const stateBox = $('#circuitState');
+  stateBox.classList.toggle('is-open', sim.status.key === 'open' || sim.status.key === 'no-power');
+  stateBox.classList.toggle('is-danger', sim.status.key === 'fault');
+  $('#stateLabel').textContent = sim.status.label;
+  $('#stateBadge').textContent =
+    sim.status.key === 'fault' ? 'ALERT' : sim.status.key === 'closed' ? '闭合' : '断开';
+  $('#stateDetail').textContent = detailText(sim);
+
+  const pill = $('#enginePill');
+  pill.classList.toggle('is-idle', !sim.active);
+  pill.classList.toggle('is-danger', sim.shortCircuit);
+  $('#engineText').textContent = sim.status.label;
+
+  updateSoundEvents();
+  updateTip();
+  document.body.classList.toggle('has-current', sim.active);
+}
+
+function detailText(s) {
+  if (!s.hasBattery) return '请先放入电池电源';
+  if (s.shortCircuit) return '电流异常，请检查是否短路';
+  if (s.status.key === 'open') {
+    const openSwitch = state.components.find((c) => c.type === 'switch' && !c.props.closed);
+    return openSwitch ? '开关处于断开状态' : '导线尚未形成闭合回路';
+  }
+  const p = s.loadPower > 0.005 ? ` · 负载功率 ${formatNumber(s.loadPower, 2)} W` : '';
+  return `I = ${formatNumber(s.mainCurrent, 3)} A${p}`;
+}
+
+function updateMeta() {
+  $('#componentCount').textContent = state.components.length;
+  $('#wireCount').textContent = state.wires.length;
+  $('#experimentTitle').textContent = state.title;
+  const index = Math.max(0, ['series', 'measure', 'relay'].indexOf(state.id));
+  $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${String(index + 1).padStart(2, '0')}`;
+  updateSampleSelect();
+}
+
+function updateSampleSelect() {
+  const select = $('#sampleSelect');
+  if (!select) return;
+  if ([...select.options].some((o) => o.value === state.id)) select.value = state.id;
+}
+
+/* ------------------------------------------------------------------ */
+/* inspector                                                           */
+/* ------------------------------------------------------------------ */
+
+function renderInspector() {
+  const body = $('#inspectorBody');
+  const kind = $('#inspectorKind');
+  if (!body) return;
+  const selection = state.selected;
+  if (!selection) {
+    kind.textContent = 'SELECT';
+    body.innerHTML = `<div class="inspector-empty">
+      <span class="empty-glyph">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 3 10 7-4.6.9L8 16z" /></svg>
+      </span>
+      <strong>选择一个元件</strong>
+      <p>点击元件查看参数；点击接线柱开始连接导线。也可以从左侧继续添加元件。</p>
+    </div>`;
+    return;
+  }
+  if (selection.kind === 'wire') {
+    kind.textContent = 'WIRE';
+    const wire = state.wires.find((w) => w.id === selection.id);
+    if (!wire) {
+      state.selected = null;
+      return renderInspector();
+    }
+    const a = state.components.find((c) => c.id === wire.a.c);
+    const b = state.components.find((c) => c.id === wire.b.c);
+    body.innerHTML = `<div class="inspector-hero" style="--item-color:#e9a534">
+      <span class="inspector-hero-icon">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="5" r="2"/><circle cx="15" cy="15" r="2"/><path d="M7 7c4 0 2 6 6 6"/></svg>
+      </span>
+      <span class="inspector-hero-copy"><strong>连接导线</strong><small>COPPER WIRE · 2.5 mm²</small></span>
+    </div>
+    <div class="readout-grid">
+      <div class="readout-cell"><span>起点</span><strong>${a ? TYPES[a.type].short : '—'}</strong></div>
+      <div class="readout-cell"><span>终点</span><strong>${b ? TYPES[b.type].short : '—'}</strong></div>
+    </div>
+    <div class="inline-note">导线在仿真中视为理想导体；电流路径由整条回路共同决定。</div>
+    <div class="inspector-actions">
+      <button class="tiny-btn danger" data-action="delete-wire" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M7.2 6V4.2h5.6V6M5.7 6l.7 10h7.2l.7-10"/></svg>
+        删除导线
+      </button>
+    </div>`;
+    $('[data-action="delete-wire"]', body).addEventListener('click', () => deleteWire(wire.id));
+    return;
+  }
+
+  const comp = state.components.find((c) => c.id === selection.id);
+  if (!comp) {
+    state.selected = null;
+    return renderInspector();
+  }
+  const def = TYPES[comp.type];
+  kind.textContent = comp.type.toUpperCase();
+  body.innerHTML = `
+    <div class="inspector-hero" style="--item-color:${def.accent}">
+      <span class="inspector-hero-icon">${iconSvg(comp.type)}</span>
+      <span class="inspector-hero-copy"><strong>${def.label}</strong><small>${def.en} · ${comp.id.slice(-4).toUpperCase()}</small></span>
+      <button class="tiny-btn" data-action="locate" type="button" title="在 3D 中聚焦">定位</button>
+    </div>
+    ${controlsFor(comp)}
+    ${readoutsFor(comp)}
+    <div class="inline-note" id="inspectorNote"></div>
+    ${badgesFor(comp)}
+    <div class="inspector-actions">
+      <button class="tiny-btn" data-action="rotate" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 7.5A6 6 0 1 0 16 12M15.5 7.5V3.8M15.5 7.5h-3.7"/></svg>
+        旋转 90°
+      </button>
+      <button class="tiny-btn" data-action="duplicate" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M4 13V4h9"/></svg>
+        复制
+      </button>
+      <button class="tiny-btn danger" data-action="delete" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M7.2 6V4.2h5.6V6M5.7 6l.7 10h7.2l.7-10"/></svg>
+        删除
+      </button>
+    </div>`;
+
+  bindInspector(comp);
+  updateInspectorLive();
+}
+
+function controlsFor(comp) {
+  switch (comp.type) {
+    case 'battery': {
+      const v = Number(comp.props.voltage) || 6;
+      return `<div class="control-block">
+        <div class="control-label"><span>电源电压</span><b id="insPropLabel">${formatNumber(v, 1)} V</b></div>
+        <div class="range-wrap">
+          <input type="range" data-prop="voltage" min="1.5" max="12" step="0.5" value="${v}" aria-label="电源电压" style="--fill:${pct(v, 1.5, 12)}%" />
+          <div class="range-scale"><span>1.5 V</span><span>12 V</span></div>
+        </div>
+        <div class="segmented" data-quick="voltage">
+          ${[3, 4.5, 6, 9].map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x} V</button>`).join('')}
+        </div>
+      </div>`;
+    }
+    case 'switch':
+      return `<div class="control-block">
+        <div class="toggle-row"><span>开关通断</span><button type="button" class="toggle ${comp.props.closed ? 'is-on' : ''}" data-toggle="closed" aria-label="切换开关"></button></div>
+        <div class="inline-note" style="margin-top:9px">闭合时等效电阻约 1.5 mΩ；断开时回路中断。</div>
+      </div>`;
+    case 'bulb':
+      return `<div class="control-block">
+        <div class="control-label"><span>发光强度</span><b id="insBrightLabel">—</b></div>
+        <div class="range-wrap">
+          <div class="current-bar" style="margin-top:3px"><span id="insBrightBar"></span></div>
+        </div>
+        <div class="range-scale"><span>0%</span><span>额定 2.5 V / 0.3 A</span></div>
+      </div>`;
+    case 'rheostat': {
+      const max = Number(comp.props.maxR) || 20;
+      const v = Number(comp.props.value) || 0;
+      return `<div class="control-block">
+        <div class="control-label"><span>接入电阻</span><b id="insPropLabel">${formatNumber(v, 0)} Ω</b></div>
+        <div class="range-wrap">
+          <input type="range" data-prop="value" min="0" max="${max}" step="0.5" value="${v}" aria-label="接入电阻" style="--fill:${pct(v, 0, max)}%" />
+          <div class="range-scale"><span>0 Ω</span><span>${max} Ω</span></div>
+        </div>
+        <div class="segmented" data-quick="value">
+          ${[0, 5, 10, 15, 20].map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
+        </div>
+      </div>`;
+    }
+    case 'ammeter': {
+      const r = Number(comp.props.range) || 0.6;
+      return `<div class="control-block">
+        <div class="control-label"><span>量程</span><b>${r} A</b></div>
+        <div class="segmented" data-range="range">
+          ${[0.6, 3].map((x) => `<button type="button" class="${x === r ? 'is-active' : ''}" data-value="${x}">0–${x} A</button>`).join('')}
+        </div>
+        <div class="inline-note">电流表应串联接入电路，正接线柱接电源正极一侧。</div>
+      </div>`;
+    }
+    case 'voltmeter': {
+      const r = Number(comp.props.range) || 3;
+      return `<div class="control-block">
+        <div class="control-label"><span>量程</span><b>${r} V</b></div>
+        <div class="segmented" data-range="range">
+          ${[3, 15].map((x) => `<button type="button" class="${x === r ? 'is-active' : ''}" data-value="${x}">0–${x} V</button>`).join('')}
+        </div>
+        <div class="inline-note">电压表应并联在被测元件两端，内阻按 1 MΩ 处理。</div>
+      </div>`;
+    }
+    case 'relay':
+      return `<div class="control-block">
+        <div class="control-label"><span>触点组</span><b>常开 · K</b></div>
+        <div class="readout-grid" style="margin-top:8px">
+          <div class="readout-cell"><span>线圈电阻</span><strong>${formatNumber(comp.props.coilR, 0)} <em>Ω</em></strong></div>
+          <div class="readout-cell"><span>吸合电流</span><strong>${formatNumber(comp.props.pullIn * 1000, 0)} <em>mA</em></strong></div>
+        </div>
+        <div class="inline-note">线圈通电产生磁场，吸合衔铁使常开触点闭合，从而控制另一条工作回路。</div>
+      </div>`;
+    case 'bell':
+      return `<div class="control-block">
+        <div class="control-label"><span>额定电压</span><b>${formatNumber(comp.props.ratedV, 1)} V</b></div>
+        <div class="readout-grid" style="margin-top:8px">
+          <div class="readout-cell"><span>线圈电阻</span><strong>${formatNumber(comp.props.resistance, 0)} <em>Ω</em></strong></div>
+          <div class="readout-cell"><span>工作方式</span><strong>电磁敲击</strong></div>
+        </div>
+        <div class="inline-note">电流通过电磁铁周期性吸引衔铁，小锤敲击铃碗发出声音。</div>
+      </div>`;
+    default:
+      return '';
+  }
+}
+
+function readoutsFor(comp) {
+  return `<div class="readout-grid">
+    <div class="readout-cell"><span>端电压 U</span><strong><b id="insU">—</b> <em>V</em></strong></div>
+    <div class="readout-cell"><span>电流 I</span><strong><b id="insI">—</b> <em>A</em></strong></div>
+    <div class="readout-cell"><span>电阻 R</span><strong><b id="insR">—</b> <em>Ω</em></strong></div>
+    <div class="readout-cell"><span>功率 P</span><strong><b id="insP">—</b> <em>W</em></strong></div>
+  </div>`;
+}
+
+function badgesFor(comp) {
+  const def = TYPES[comp.type];
+  const base = [
+    `<span class="state-pill"><i></i>${def.en}</span>`,
+    comp.type === 'battery'
+      ? '<span class="state-pill off"><i></i>内阻 0.3 Ω</span>'
+      : comp.type === 'relay'
+        ? '<span class="state-pill" data-live="relay"><i></i><span>触点断开</span></span>'
+        : comp.type === 'bell'
+          ? '<span class="state-pill" data-live="bell"><i></i><span>待机</span></span>'
+          : comp.type === 'switch'
+            ? `<span class="state-pill ${comp.props.closed ? '' : 'off'}" data-live="switch"><i></i><span>${comp.props.closed ? '闭合' : '断开'}</span></span>`
+            : '',
+  ];
+  return `<div class="badge-row">${base.join('')}</div>`;
+}
+
+function bindInspector(comp) {
+  const body = $('#inspectorBody');
+  const range = $('input[type="range"][data-prop]', body);
+  if (range) {
+    range.addEventListener('input', () => {
+      const prop = range.dataset.prop;
+      comp.props[prop] = Number(range.value);
+      range.style.setProperty('--fill', `${pct(Number(range.value), Number(range.min), Number(range.max))}%`);
+      const label = $('#insPropLabel', body);
+      if (label) label.textContent = `${formatNumber(Number(range.value), prop === 'value' ? 0 : 1)} ${prop === 'value' ? 'Ω' : 'V'}`;
+      const quick = $(`[data-quick="${prop}"]`, body);
+      if (quick) {
+        for (const btn of $$('button', quick)) {
+          btn.classList.toggle('is-active', Number(btn.dataset.value) === Number(range.value));
+        }
+      }
+      simulateNow();
+      sync3D();
+      persist();
+    });
+    range.addEventListener('change', () => commit('adjust'));
+  }
+
+  for (const btn of $$('[data-quick] button', body)) {
+    btn.addEventListener('click', () => {
+      const group = btn.closest('[data-quick]');
+      const prop = group.dataset.quick;
+      comp.props[prop] = Number(btn.dataset.value);
+      commit('quick');
+    });
+  }
+
+  for (const btn of $$('[data-range] button', body)) {
+    btn.addEventListener('click', () => {
+      const group = btn.closest('[data-range]');
+      const prop = group.dataset.range;
+      comp.props[prop] = Number(btn.dataset.value);
+      commit('range');
+    });
+  }
+
+  const toggle = $('[data-toggle]', body);
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      const prop = toggle.dataset.toggle;
+      comp.props[prop] = !comp.props[prop];
+      commit('toggle');
+    });
+  }
+
+  $('[data-action="rotate"]', body)?.addEventListener('click', () => {
+    comp.rot = (Number(comp.rot) + 90) % 360;
+    state.selected = { kind: 'component', id: comp.id };
+    commit('rotate');
+    showToast('元件已旋转 90°');
+  });
+  $('[data-action="duplicate"]', body)?.addEventListener('click', duplicateSelected);
+  $('[data-action="delete"]', body)?.addEventListener('click', () => deleteComponent(comp.id));
+  $('[data-action="locate"]', body)?.addEventListener('click', () => {
+    setView('3d');
+    if (lab3d) {
+      lab3d.setSelected({ kind: 'component', id: comp.id });
+      setTimeout(() => lab3d?.focusSelected(), 350);
+    }
+  });
+}
+
+function updateInspectorLive() {
+  const body = $('#inspectorBody');
+  if (!body) return;
+  const selection = state.selected;
+  if (!selection || selection.kind !== 'component' || !sim) return;
+  const comp = state.components.find((c) => c.id === selection.id);
+  const d = comp ? sim.byId[comp.id] : null;
+  if (!comp || !d) return;
+  const set = (id, value) => {
+    const el = $('#' + id, body);
+    if (el) el.textContent = value;
+  };
+  set('insU', formatNumber(Math.abs(d.u || 0), 3));
+  set('insI', formatNumber(Math.abs(d.i || 0), 3));
+  const resistance =
+    comp.type === 'battery'
+      ? comp.props.internal
+      : comp.type === 'rheostat'
+        ? comp.props.value
+        : comp.type === 'bulb'
+          ? comp.props.resistance
+          : comp.type === 'switch'
+            ? comp.props.closed
+              ? 0.0015
+              : Infinity
+            : comp.type === 'ammeter'
+              ? 0.01
+              : comp.type === 'voltmeter'
+                ? 1e6
+                : comp.type === 'relay'
+                  ? comp.props.coilR
+                  : comp.props.resistance;
+  set('insR', formatResistance(resistance));
+  set('insP', formatNumber(Math.abs(d.p || 0), 3));
+
+  const brightLabel = $('#insBrightLabel', body);
+  if (brightLabel) brightLabel.textContent = `${Math.round((d.brightness || 0) * 100)}%`;
+  const brightBar = $('#insBrightBar', body);
+  if (brightBar) brightBar.style.width = `${Math.min(100, (d.brightness || 0) * 100)}%`;
+
+  const note = $('#inspectorNote', body);
+  if (note) {
+    const info = noteFor(comp, d);
+    note.textContent = info.text;
+    note.classList.toggle('is-danger', !!info.danger);
+  }
+
+  if (comp.type === 'relay') {
+    const pill = $('[data-live="relay"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !d.engaged);
+      const span = $('span', pill);
+      if (span) span.textContent = d.engaged ? '触点闭合' : '触点断开';
+    }
+  }
+  if (comp.type === 'bell') {
+    const pill = $('[data-live="bell"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !d.ringing);
+      const span = $('span', pill);
+      if (span) span.textContent = d.ringing ? '响铃中' : '待机';
+    }
+  }
+  if (comp.type === 'switch') {
+    const pill = $('[data-live="switch"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !comp.props.closed);
+      const span = $('span', pill);
+      if (span) span.textContent = comp.props.closed ? '闭合' : '断开';
+    }
+    const toggle = $('[data-toggle="closed"]', body);
+    if (toggle) toggle.classList.toggle('is-on', !!comp.props.closed);
+  }
+  if (comp.type === 'bulb' && d.overload) {
+    // 亮度超过额定值时在提示中显示警告
+  }
+}
+
+function noteFor(comp, d) {
+  if (comp.type === 'battery') {
+    return { text: `电动势 ${formatNumber(comp.props.voltage, 1)} V，内阻 ${formatNumber(comp.props.internal, 2)} Ω，输出电流 ${formatNumber(Math.abs(d.i), 3)} A。`, danger: false };
+  }
+  if (comp.type === 'bulb') {
+    if (d.overload) return { text: '灯泡实际电压超过额定值，实验中有烧毁风险，请调大变阻器电阻。', danger: true };
+    return { text: `实际功率 ${formatNumber(Math.abs(d.p), 2)} W，亮度约为额定功率的 ${Math.round((d.brightness || 0) * 100)}%。`, danger: false };
+  }
+  if (comp.type === 'rheostat') {
+    if (d.overload) return { text: `通过电流 ${formatNumber(Math.abs(d.i), 2)} A，超过 2 A 额定电流，请增大接入电阻。`, danger: true };
+    return { text: `当前接入 ${formatNumber(comp.props.value, 0)} Ω，两端电压 ${formatNumber(Math.abs(d.u), 2)} V。`, danger: false };
+  }
+  if (comp.type === 'relay') {
+    return {
+      text: d.engaged
+        ? `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，已吸合；触点通过 ${formatNumber(Math.abs(d.contactI || 0), 3)} A。`
+        : `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，尚未达到吸合阈值。`,
+      danger: !!d.overload,
+    };
+  }
+  if (comp.type === 'bell') {
+    return d.ringing
+      ? { text: '电铃正在工作：电磁铁吸引衔铁，小锤连续敲击铃碗。', danger: false }
+      : { text: '没有足够电流通过，电铃保持待机。', danger: false };
+  }
+  if (comp.type === 'ammeter') {
+    return { text: d.overRange ? `读数 ${formatNumber(d.reading, 2)} A 超过当前量程，请换用更大量程。` : `当前读数 ${formatNumber(d.reading, 3)} A，电流表串联接入。`, danger: !!d.overRange };
+  }
+  if (comp.type === 'voltmeter') {
+    return { text: d.overRange ? `读数 ${formatNumber(d.reading, 2)} V 超过当前量程，请换用更大量程。` : `当前读数 ${formatNumber(d.reading, 3)} V，电压表并联接入。`, danger: !!d.overRange };
+  }
+  if (comp.type === 'switch') {
+    return { text: comp.props.closed ? '开关闭合，回路导通。' : '开关断开，回路中没有持续电流。', danger: false };
+  }
+  return { text: '', danger: false };
+}
+
+/* ------------------------------------------------------------------ */
+/* tips                                                               */
+/* ------------------------------------------------------------------ */
+
+function updateTip() {
+  const tip = $('#tipText');
+  const formula = $('#tipFormula');
+  if (!tip || !formula) return;
+  const selected = state.selected?.kind === 'component' ? state.components.find((c) => c.id === state.selected.id) : null;
+  if (sim?.shortCircuit) {
+    tip.textContent = '电流异常增大，可能发生了电源短路。请立即断开开关并检查接线。';
+    formula.textContent = 'I↑↑  →  P = I²R  →  元件过热';
+    return;
+  }
+  if (selected) {
+    if (selected.type === 'rheostat') {
+      tip.textContent = '移动滑片改变接入电阻，观察电流表与小灯泡亮度如何随之变化。';
+      formula.textContent = 'I = U / (R灯 + R滑 + r)';
+      return;
+    }
+    if (selected.type === 'relay') {
+      tip.textContent = '继电器用小电流控制大电流：线圈通电后吸合，常开触点闭合，工作回路接通。';
+      formula.textContent = 'I线圈 > I吸合  →  触点闭合';
+      return;
+    }
+    if (selected.type === 'bulb') {
+      tip.textContent = '灯泡的亮度由实际功率决定。实际电压接近额定值时，发光最稳定。';
+      formula.textContent = 'P实 = U实 · I实';
+      return;
+    }
+    if (selected.type === 'ammeter' || selected.type === 'voltmeter') {
+      tip.textContent =
+        selected.type === 'ammeter'
+          ? '电流表串联在电路中，电流从正接线柱流入、负接线柱流出。'
+          : '电压表并联在被测元件两端，测量该元件两端的电压。';
+      formula.textContent = selected.type === 'ammeter' ? 'I = U / R总' : 'U = U1 = U2（并联）';
+      return;
+    }
+    if (selected.type === 'switch') {
+      tip.textContent = '开关控制整个回路的通断。闭合开关后，再观察右侧读数与 3D 实物动画。';
+      formula.textContent = '开关闭合 → 回路导通';
+      return;
+    }
+    if (selected.type === 'bell') {
+      tip.textContent = '电铃内部由电磁铁和衔铁组成，电流通过时小锤持续敲击铃碗。';
+      formula.textContent = '电磁铁通电 → 吸引衔铁 → 敲击';
+      return;
+    }
+    if (selected.type === 'battery') {
+      tip.textContent = '电池提供持续电压。实际电源存在内阻，输出电流越大，端电压下降越多。';
+      formula.textContent = 'U端 = E − I · r';
+      return;
+    }
+  }
+  if (!sim?.hasBattery) {
+    tip.textContent = '先添加一个电池电源，再用导线把元件连成闭合回路。';
+    formula.textContent = '回路 = 电源 + 用电器 + 导线 + 开关';
+    return;
+  }
+  if (!sim.active) {
+    tip.textContent = '回路尚未闭合。检查开关是否闭合、接线柱是否都连上了导线。';
+    formula.textContent = '断路：I = 0';
+    return;
+  }
+  tip.textContent = state.note || '观察电流表读数，尝试移动滑片改变电路中的电流。';
+  formula.textContent = 'I = U / R总';
+}
+
+/* ------------------------------------------------------------------ */
+/* 3D                                                                  */
+/* ------------------------------------------------------------------ */
+
+function ensure3D() {
+  if (lab3d || threeInitFailed) return lab3d;
+  try {
+    lab3d = new Lab3D($('#lab3d'), {
+      onComponentClick: (id) => handle3DComponentClick(id),
+      onSelect: (selection) => {
+        state.selected = selection;
+        diagram.render();
+        renderInspector();
+        lab3d?.setSelected(selection);
+      },
+      onError: (message) => {
+        threeInitFailed = true;
+        $('#webglFallback').hidden = false;
+        showToast(message);
+      },
+    });
+    if (!lab3d.ready) {
+      threeInitFailed = true;
+      $('#webglFallback').hidden = false;
+      return null;
+    }
+    lab3d.setState(state, true);
+    lab3d.setSimulation(sim);
+    lab3d.setLabelsVisible(labelsOn);
+    lab3d.setSelected(state.selected);
+  } catch (err) {
+    console.error(err);
+    threeInitFailed = true;
+    $('#webglFallback').hidden = false;
+    showToast('3D 视图初始化失败');
+    return null;
+  }
+  return lab3d;
+}
+
+function handle3DComponentClick(id) {
+  const comp = state.components.find((c) => c.id === id);
+  if (!comp) return;
+  state.selected = { kind: 'component', id };
+  diagram.render();
+  renderInspector();
+  if (comp.type === 'switch') {
+    comp.props.closed = !comp.props.closed;
+    commit('toggle-switch');
+    showToast(comp.props.closed ? '开关已闭合' : '开关已断开');
+  } else {
+    lab3d?.setSelected(state.selected);
+    simulateNow();
+  }
+}
+
+function sync3D(force = false) {
+  if (!lab3d) return;
+  lab3d.setState(state, force);
+  lab3d.setSimulation(sim);
+  lab3d.setSelected(state.selected);
+}
+
+/* ------------------------------------------------------------------ */
+/* view / chrome                                                       */
+/* ------------------------------------------------------------------ */
+
+function setView(view, { silent = false } = {}) {
+  if (view !== '2d' && view !== '3d') return;
+  currentView = view;
+  document.body.dataset.view = view;
+  $('#view2d').classList.toggle('is-active', view === '2d');
+  $('#view3d').classList.toggle('is-active', view === '3d');
+  for (const btn of $$('.view-btn')) btn.classList.toggle('is-active', btn.dataset.view === view);
+  if (view === '3d') {
+    const instance = ensure3D();
+    if (instance) {
+      requestAnimationFrame(() => {
+        instance.show();
+        instance.resize();
+      });
+    }
+    setToolHint('拖动旋转 · 滚轮缩放 · 点击元件选择');
+  } else {
+    lab3d?.hide();
+    setToolHint('拖动元件开始搭建电路');
+    diagram?.render();
+  }
+  if (!silent) {
+    setTimeout(() => {
+      updateReadings();
+      updateInspectorLive();
+    }, 30);
+  }
+}
+
+function bindChrome() {
+  for (const btn of $$('.view-btn')) {
+    btn.addEventListener('click', () => setView(btn.dataset.view));
+  }
+  for (const btn of $$('[data-tool]')) {
+    btn.addEventListener('click', () => {
+      setTool(btn.dataset.tool);
+    });
+  }
+  $('#undoBtn').addEventListener('click', undo);
+  $('#redoBtn').addEventListener('click', redo);
+  $('#sampleSelect').addEventListener('change', (e) => loadExample(e.target.value));
+  $('#resetExampleBtn').addEventListener('click', () => loadExample(state.id, true));
+  $('#helpBtn').addEventListener('click', openHelp);
+  $('#soundBtn').addEventListener('click', toggleSound);
+  $('#labelsBtn').addEventListener('click', () => {
+    labelsOn = !labelsOn;
+    $('#labelsBtn').classList.toggle('is-active', labelsOn);
+    lab3d?.setLabelsVisible(labelsOn);
+    showToast(labelsOn ? '已显示 3D 标签' : '已隐藏 3D 标签');
+  });
+  $('#cameraBtn').addEventListener('click', () => {
+    lab3d?.resetCamera();
+    showToast('视角已重置');
+  });
+  $('#focusBtn').addEventListener('click', () => {
+    if (!state.selected) {
+      showToast('请先在 3D 中点击要聚焦的元件');
+      return;
+    }
+    lab3d?.focusSelected();
+  });
+  for (const el of $$('[data-close-modal]')) el.addEventListener('click', closeHelp);
+
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+  $('#lab3d').addEventListener('pointerdown', unlockAudio);
+  stageToastEl.addEventListener('transitionend', () => {
+    if (!stageToastEl.classList.contains('is-visible')) stageToastEl.textContent = '';
+  });
+}
+
+function setTool(tool, silent = false) {
+  if (!['select', 'wire', 'delete'].includes(tool)) return;
+  state.mode = tool;
+  diagram.setMode(tool);
+  for (const btn of $$('[data-tool]')) btn.classList.toggle('is-active', btn.dataset.tool === tool);
+  if (!silent) {
+    setToolHint(
+      tool === 'wire'
+        ? '点击第一个接线柱，再点击目标接线柱'
+        : tool === 'delete'
+          ? '点击元件或导线以移除'
+          : '拖动元件开始搭建电路',
+    );
+  }
+}
+
+function setToolHint(message) {
+  const el = $('#toolHint');
+  if (!el) return;
+  el.textContent = message;
+}
+
+function loadExample(id, reset = false) {
+  const example = cloneExample(id);
+  state = normalizeState(example);
+  state.selected = null;
+  undoStack = [];
+  redoStack = [];
+  lastSnapshot = snapshot();
+  diagram.setState(state);
+  diagram.setMode('select');
+  setTool('select', true);
+  if (lab3d) lab3d.setState(state, true);
+  updateMeta();
+  updateHistoryButtons();
+  renderInspector();
+  simulateNow(true);
+  persist();
+  showToast(reset ? '已恢复当前示例' : `已载入「${state.title}」`);
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshot());
+  const raw = undoStack.pop();
+  applySnapshot(raw, true);
+  updateMeta();
+  updateHistoryButtons();
+  simulateNow(true);
+  renderInspector();
+  sync3D(true);
+  showToast('已撤销');
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshot());
+  const raw = redoStack.pop();
+  applySnapshot(raw, true);
+  updateMeta();
+  updateHistoryButtons();
+  simulateNow(true);
+  renderInspector();
+  sync3D(true);
+  showToast('已重做');
+}
+
+function updateHistoryButtons() {
+  const undoBtn = $('#undoBtn');
+  const redoBtn = $('#redoBtn');
+  if (undoBtn) undoBtn.disabled = !undoStack.length;
+  if (redoBtn) redoBtn.disabled = !redoStack.length;
+}
+
+function renderAll() {
+  diagram.render();
+  renderInspector();
+  updateMeta();
+  updateHistoryButtons();
+  simulateNow(true);
+}
+
+/* ------------------------------------------------------------------ */
+/* help / sound / toast                                                */
+/* ------------------------------------------------------------------ */
+
+function openHelp() {
+  const modal = $('#helpModal');
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  setTimeout(() => $('.modal-close', modal)?.focus(), 20);
+}
+
+function closeHelp() {
+  const modal = $('#helpModal');
+  modal.hidden = true;
+  document.body.classList.remove('modal-open');
+}
+
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  document.body.classList.toggle('is-muted', !soundEnabled);
+  $('#soundBtn').setAttribute('aria-pressed', String(soundEnabled));
+  if (soundEnabled) {
+    unlockAudio();
+    playClick(0.03);
+    showToast('声音已开启');
+  } else {
+    showToast('声音已关闭');
+  }
+}
+
+function setupAudioUnlock() {
+  const unlock = () => unlockAudio();
+  window.addEventListener('keydown', unlock, { once: true });
+}
+
+function unlockAudio() {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (_) {}
+}
+
+function playDing() {
+  if (!soundEnabled) return;
+  if (!audioCtx) return;
+  const ctx = audioCtx;
+  const now = ctx.currentTime;
+  const freqs = [1120, 1680, 2240, 2820];
+  freqs.forEach((freq, i) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.992, now + 0.55);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.045 / (i + 1.2), now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62 + i * 0.07);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.8 + i * 0.07);
+  });
+}
+
+function playClick(volume = 0.02) {
+  if (!soundEnabled || !audioCtx) return;
+  const ctx = audioCtx;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(135, now);
+  osc.frequency.exponentialRampToValueAtTime(58, now + 0.045);
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.07);
+}
+
+function updateSoundEvents() {
+  if (!sim) return;
+  const relays = state.components.filter((c) => c.type === 'relay');
+  const engaged = relays.some((c) => sim.byId[c.id]?.engaged);
+  if (engaged !== relayWasEngaged) {
+    relayWasEngaged = engaged;
+    playClick(engaged ? 0.035 : 0.018);
+  }
+}
+
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toastEl.textContent = message;
+  toastEl.classList.add('is-visible');
+  toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2200);
+}
+
+function showStageToast(message) {
+  clearTimeout(stageToastTimer);
+  stageToastEl.textContent = message;
+  stageToastEl.classList.add('is-visible');
+  stageToastTimer = setTimeout(() => stageToastEl.classList.remove('is-visible'), 2400);
+}
+
+/* ------------------------------------------------------------------ */
+/* keyboard                                                            */
+/* ------------------------------------------------------------------ */
+
+function bindKeyboard() {
+  window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      redo();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (!$('#helpModal').hidden) {
+        closeHelp();
+        return;
+      }
+      diagram.pending = null;
+      state.selected = null;
+      diagram.render();
+      renderInspector();
+      lab3d?.setSelected(null);
+      return;
+    }
+    if (mod || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key === 'v' || key === '1') setTool('select');
+    else if (key === 'w' || key === '2') setTool('wire');
+    else if (key === 'd' || key === '3') setTool('delete');
+    else if (key === 'r') {
+      if (state.selected?.kind === 'component') {
+        const comp = state.components.find((c) => c.id === state.selected.id);
+        if (comp) {
+          comp.rot = (Number(comp.rot) + 90) % 360;
+          commit('rotate');
+          showToast('元件已旋转 90°');
+        }
+      }
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (state.selected) {
+        e.preventDefault();
+        deleteSelected();
+      }
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* icons / utility                                                     */
+/* ------------------------------------------------------------------ */
+
+function iconSvg(type) {
+  switch (type) {
+    case 'battery':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h9M36 16h9"/><path d="M12 5v22M18 10v12M24 5v22M30 10v12"/><path d="M12 4v2M24 4v2" opacity=".5"/></svg>`;
+    case 'switch':
+      return `<svg viewBox="0 0 48 32"><path d="M3 20h10M35 20h10"/><circle cx="15" cy="20" r="2.2"/><circle cx="33" cy="20" r="2.2"/><path d="M17 18 31 9"/><circle cx="31" cy="8" r="2"/></svg>`;
+    case 'bulb':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="m18 10 12 12M30 10 18 22"/></svg>`;
+    case 'rheostat':
+      return `<svg viewBox="0 0 48 32"><path d="M3 20h8M37 20h8"/><rect x="11" y="13" width="26" height="14" rx="2"/><path d="m14 24 6-8 5 8 5-8 5 8M18 11 33 5"/><path d="M18 5h15" opacity=".6"/><rect x="23" y="2" width="5" height="5" rx="1"/></svg>`;
+    case 'ammeter':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v9l5 3" opacity=".5"/><text x="24" y="21" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">A</text></svg>`;
+    case 'voltmeter':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v9l5 3" opacity=".5"/><text x="24" y="21" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">V</text></svg>`;
+    case 'relay':
+      return `<svg viewBox="0 0 48 32"><rect x="7" y="4" width="34" height="24" rx="4" stroke-dasharray="3 2.4"/><path d="M13 23h22v-6H13zM13 15h22" opacity=".75"/><path d="M18 9h12M30 9l-4 4"/><path d="M13 23v4M35 23v4M13 9V4M35 9V4" opacity=".45"/></svg>`;
+    case 'bell':
+      return `<svg viewBox="0 0 48 32"><path d="M3 22h8M37 22h8"/><path d="M13 21h22"/><path d="M16 20V12c0-7 4-10 8-10s8 3 8 10v8"/><path d="M21 21c0 4 6 4 6 0" /><circle cx="27" cy="25" r="2.4"/><path d="M35 8c4 2 5 5 5 8" opacity=".5"/></svg>`;
+    default:
+      return '';
+  }
+}
+
+function snap(v) {
+  return Math.round(v / BOARD.grid) * BOARD.grid;
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function pct(value, min, max) {
+  return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+}
+
+function formatNumber(v, digits = 2) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) >= 1000) return n.toFixed(0);
+  return n.toFixed(digits);
+}
+
+function formatCurrent(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '0.000';
+  return n.toFixed(3);
+}
+
+function formatResistance(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '∞';
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)} k`;
+  if (n < 0.01) return '0.00';
+  return formatNumber(n, 3);
+}
