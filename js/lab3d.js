@@ -408,7 +408,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -552,6 +552,8 @@ export class Lab3D {
         return this.makeMeter(comp, 'V');
       case 'relay':
         return this.makeRelay(comp);
+      case 'transformer':
+        return this.makeTransformer(comp);
       case 'bell':
         return this.makeBell(comp);
       case 'resistor':
@@ -921,6 +923,48 @@ export class Lab3D {
         slider.position.x += (target - slider.position.x) * 0.18;
       },
     };
+  }
+
+  makeTransformer(comp) {
+    const g = new THREE.Group();
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x172632, roughness: 0.42, metalness: 0.32 });
+    const base = new THREE.Mesh(new RoundedBoxGeometry(1.58, 0.34, 0.92, 4, 0.07), baseMat);
+    base.position.y = 0.17;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    g.add(base);
+
+    const core = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.58, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x59616a, roughness: 0.34, metalness: 0.72 }),
+    );
+    core.position.y = 0.43;
+    core.castShadow = true;
+    g.add(core);
+
+    const coilMat = new THREE.MeshStandardMaterial({ color: 0xc77a3e, roughness: 0.3, metalness: 0.55 });
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.045, 8, 22), coilMat);
+        coil.rotation.x = Math.PI / 2;
+        coil.position.set(side * 0.35, 0.28 + i * 0.12, 0);
+        coil.castShadow = true;
+        g.add(coil);
+      }
+    }
+
+    const ratio = Math.max(0.1, Math.min(20, Number(comp.props.ratio) || 2));
+    const labelTex = this.makeTextTexture(`N₂/N₁ = ${ratio}`, '#d8c7ff', 'rgba(10,18,24,.72)', 512, 96);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.92, 0.17),
+      new THREE.MeshBasicMaterial({ map: labelTex, transparent: true }),
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(0, 0.355, 0.34);
+    g.add(label);
+
+    return { group: g, update: () => {} };
   }
 
   makeMeter(comp, letter) {

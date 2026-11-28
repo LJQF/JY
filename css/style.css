@@ -2671,6 +2671,47 @@ body[data-view="3d"] .tool-3d {
   font-weight: 500;
 }
 
+.range-with-input {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.range-with-input .range-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.value-editor {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  margin-top: 5px;
+}
+
+.value-editor input {
+  width: 62px;
+  height: 27px;
+  padding: 3px 6px;
+  border: 1px solid rgba(167, 206, 212, 0.2);
+  border-radius: 6px;
+  background: rgba(5, 15, 22, 0.85);
+  color: #e7dcc4;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  outline: none;
+}
+
+.value-editor input:focus {
+  border-color: rgba(89, 229, 214, 0.55);
+}
+
+.value-editor > span {
+  color: rgba(183, 201, 199, 0.7);
+  font-size: 9px;
+}
+
 .max-r-field {
   display: flex;
   align-items: center;

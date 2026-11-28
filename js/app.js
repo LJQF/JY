@@ -164,7 +164,7 @@ function loadState() {
 }
 
 function isUnmodifiedExample(parsed) {
-  if (!['series', 'measure', 'relay'].includes(parsed.id)) return false;
+  if (!['series', 'measure', 'relay', 'transformer'].includes(parsed.id)) return false;
   if (parsed.edited) return false;
   if (needsExampleLayoutRefresh(parsed)) return true;
 
@@ -547,7 +547,7 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = ['series', 'measure', 'relay'].indexOf(state.id);
+  const index = ['series', 'measure', 'relay', 'transformer'].indexOf(state.id);
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
   const resetLabel = $('#resetExampleLabel');
   if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
@@ -677,15 +677,27 @@ function renderInspector() {
   updateInspectorLive();
 }
 
+function propDisplay(prop) {
+  if (prop === 'voltage') return { unit: 'V', digits: 1 };
+  if (prop === 'ratio') return { unit: '', digits: 1 };
+  return { unit: 'Ω', digits: prop === 'value' ? 0 : 0 };
+}
+
 function controlsFor(comp) {
   switch (comp.type) {
     case 'battery': {
       const v = Number(comp.props.voltage) || 6;
       return `<div class="control-block">
         <div class="control-label"><span>电源电压</span><b id="insPropLabel">${formatNumber(v, 1)} V</b></div>
-        <div class="range-wrap">
-          <input type="range" data-prop="voltage" min="1.5" max="12" step="0.5" value="${v}" aria-label="电源电压" style="--fill:${pct(v, 1.5, 12)}%" />
-          <div class="range-scale"><span>1.5 V</span><span>12 V</span></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="voltage" min="1.5" max="12" step="0.5" value="${v}" aria-label="电源电压" style="--fill:${pct(v, 1.5, 12)}%" />
+            <div class="range-scale"><span>1.5 V</span><span>12 V</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="voltage" min="1.5" max="12" step="0.1" value="${v}" aria-label="手动输入电源电压" />
+            <span>V</span>
+          </label>
         </div>
         <div class="segmented" data-quick="voltage">
           ${[3, 4.5, 6, 9].map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x} V</button>`).join('')}
@@ -737,9 +749,15 @@ function controlsFor(comp) {
         </div>
         <div class="inline-note">最大阻值可在 1–200 Ω 之间自行设置；调小后接入阻值会自动限制在新范围内。</div>
         <div class="control-label" style="margin-top:14px"><span>接入电阻</span><b id="insPropLabel">${formatNumber(v, 0)} Ω</b></div>
-        <div class="range-wrap">
-          <input type="range" data-prop="value" min="0" max="${max}" step="0.5" value="${v}" aria-label="接入电阻" style="--fill:${pct(v, 0, max)}%" />
-          <div class="range-scale"><span>0 Ω</span><span>${max} Ω</span></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="value" min="0" max="${max}" step="0.5" value="${v}" aria-label="接入电阻" style="--fill:${pct(v, 0, max)}%" />
+            <div class="range-scale"><span>0 Ω</span><span>${max} Ω</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="value" min="0" max="${max}" step="0.1" value="${v}" aria-label="手动输入接入电阻" />
+            <span>Ω</span>
+          </label>
         </div>
         <div class="segmented" data-quick="value">
           ${quickValues.map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
@@ -770,13 +788,38 @@ function controlsFor(comp) {
       const r = Number(comp.props.resistance) || 10;
       return `<div class="control-block">
         <div class="control-label"><span>定值电阻</span><b id="insPropLabel">${formatNumber(r, 0)} Ω</b></div>
-        <div class="range-wrap">
-          <input type="range" data-prop="resistance" min="1" max="100" step="1" value="${r}" aria-label="定值电阻" style="--fill:${pct(r, 1, 100)}%" />
-          <div class="range-scale"><span>1 Ω</span><span>100 Ω</span></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="resistance" min="1" max="100" step="1" value="${r}" aria-label="定值电阻" style="--fill:${pct(r, 1, 100)}%" />
+            <div class="range-scale"><span>1 Ω</span><span>100 Ω</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="resistance" min="1" max="100" step="1" value="${r}" aria-label="手动输入定值电阻" />
+            <span>Ω</span>
+          </label>
         </div>
         <div class="segmented" data-quick="resistance">
           ${[5, 10, 22, 47, 100].map((x) => `<button type="button" class="${x === r ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
         </div>
+      </div>`;
+    }
+    case 'transformer': {
+      const ratio = Math.max(0.1, Math.min(20, Number(comp.props.ratio) || 2));
+      return `<div class="control-block">
+        <div class="control-label"><span>匝数比 N₂ / N₁</span><b id="insPropLabel">${formatNumber(ratio, 1)}</b></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="ratio" min="0.1" max="10" step="0.1" value="${ratio}" aria-label="变压器匝数比" style="--fill:${pct(ratio, 0.1, 10)}%" />
+            <div class="range-scale"><span>0.1</span><span>10</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="ratio" min="0.1" max="10" step="0.1" value="${ratio}" aria-label="手动输入变压器匝数比" />
+          </label>
+        </div>
+        <div class="segmented" data-quick="ratio">
+          ${[0.5, 1, 2, 5].map((x) => `<button type="button" class="${x === ratio ? 'is-active' : ''}" data-value="${x}">${x}:1</button>`).join('')}
+        </div>
+        <div class="inline-note">N₂/N₁ = ${formatNumber(ratio, 1)}，次级电压 = 初级电压 × 匝数比。本实验为直流教学等效模型，实际变压器需要交流电。</div>
       </div>`;
     }
     case 'motor':
@@ -844,6 +887,14 @@ function controlsFor(comp) {
 }
 
 function readoutsFor(comp) {
+  if (comp.type === 'transformer') {
+    return `<div class="readout-grid">
+      <div class="readout-cell"><span>初级电压</span><strong><b id="insU">—</b> <em>V</em></strong></div>
+      <div class="readout-cell"><span>初级电流</span><strong><b id="insI">—</b> <em>A</em></strong></div>
+      <div class="readout-cell"><span>次级电压</span><strong><b id="insSecU">—</b> <em>V</em></strong></div>
+      <div class="readout-cell"><span>次级电流</span><strong><b id="insSecI">—</b> <em>A</em></strong></div>
+    </div>`;
+  }
   return `<div class="readout-grid">
     <div class="readout-cell"><span>端电压 U</span><strong><b id="insU">—</b> <em>V</em></strong></div>
     <div class="readout-cell"><span>电流 I</span><strong><b id="insI">—</b> <em>A</em></strong></div>
@@ -870,6 +921,8 @@ function badgesFor(comp) {
                     ? '闭合'
                     : '断开'
               }</span></span>`
+            : comp.type === 'transformer'
+              ? `<span class="state-pill"><i></i>N₂/N₁ = ${formatNumber(comp.props.ratio, 1)}</span>`
             : ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr', 'motor'].includes(comp.type)
               ? '<span class="state-pill" data-live="semi"><i></i><span>截止</span></span>'
               : '',
@@ -887,10 +940,11 @@ function bindInspector(comp) {
       range.style.setProperty('--fill', `${pct(Number(range.value), Number(range.min), Number(range.max))}%`);
       const label = $('#insPropLabel', body);
       if (label) {
-        const unit = prop === 'value' || prop === 'resistance' ? 'Ω' : 'V';
-        const digits = prop === 'voltage' ? 1 : 0;
-        label.textContent = `${formatNumber(Number(range.value), digits)} ${unit}`;
+        const display = propDisplay(prop);
+        label.textContent = `${formatNumber(Number(range.value), display.digits)}${display.unit ? ` ${display.unit}` : ''}`;
       }
+      const numberInput = $(`[data-number-prop="${prop}"]`, body);
+      if (numberInput) numberInput.value = String(Number(range.value));
       const quick = $(`[data-quick="${prop}"]`, body);
       if (quick) {
         for (const btn of $$('button', quick)) {
@@ -900,6 +954,33 @@ function bindInspector(comp) {
       queueSimulation();
     });
     range.addEventListener('change', () => commit('adjust'));
+  }
+
+  for (const input of $$('[data-number-prop]', body)) {
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        input.blur();
+      }
+    });
+    input.addEventListener('change', () => {
+      const prop = input.dataset.numberProp;
+      const min = Number(input.min);
+      const max = Number(input.max);
+      const step = Number(input.step);
+      let value = Number(input.value);
+      if (!Number.isFinite(value)) value = Number(comp.props[prop]) || min || 0;
+      value = clamp(value, Number.isFinite(min) ? min : -Infinity, Number.isFinite(max) ? max : Infinity);
+      if (Number.isFinite(step) && step > 0) value = Math.round(value / step) * step;
+      const digits = propDisplay(prop).digits;
+      value = Number(value.toFixed(Math.max(digits, 2)));
+      if (value === Number(comp.props[prop])) {
+        input.value = String(value);
+        return;
+      }
+      comp.props[prop] = value;
+      commit('number-input');
+    });
   }
 
   const maxInput = $('[data-max-r]', body);
@@ -1014,6 +1095,10 @@ function updateInspectorLive() {
   };
   set('insU', formatNumber(Math.abs(d.u || 0), 3));
   set('insI', formatNumber(Math.abs(d.i || 0), 3));
+  if (comp.type === 'transformer') {
+    set('insSecU', formatNumber(Math.abs(d.secondaryU || 0), 3));
+    set('insSecI', formatNumber(Math.abs(d.secondaryI || 0), 3));
+  }
   const resistance =
     comp.type === 'battery'
       ? comp.props.internal
@@ -1124,6 +1209,12 @@ function noteFor(comp, d) {
   if (comp.type === 'rheostat') {
     if (d.overload) return { text: `通过电流 ${formatNumber(Math.abs(d.i), 2)} A，超过 2 A 额定电流，请增大接入电阻。`, danger: true };
     return { text: `当前接入 ${formatNumber(comp.props.value, 0)} Ω，两端电压 ${formatNumber(Math.abs(d.u), 2)} V。`, danger: false };
+  }
+  if (comp.type === 'transformer') {
+    return {
+      text: `初级 ${formatNumber(Math.abs(d.vp || d.u || 0), 2)} V / ${formatNumber(Math.abs(d.ip || d.i || 0), 3)} A，次级 ${formatNumber(Math.abs(d.vs || 0), 2)} V / ${formatNumber(Math.abs(d.is || 0), 3)} A。N₂/N₁ = ${formatNumber(comp.props.ratio, 1)}。直流教学等效模型。`,
+      danger: false,
+    };
   }
   if (comp.type === 'relay') {
     return {
@@ -1880,6 +1971,8 @@ function iconSvg(type) {
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v9l5 3" opacity=".5"/><text x="24" y="21" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">V</text></svg>`;
     case 'relay':
       return `<svg viewBox="0 0 48 32"><rect x="6" y="4" width="36" height="24" rx="4" stroke-dasharray="3 2.4"/><path d="M12 12h18M12 20h18M30 12l-10 8"/><circle cx="12" cy="12" r="1.8"/><circle cx="31" cy="12" r="1.8"/><circle cx="31" cy="20" r="1.8"/><path d="M12 24v3M36 24v3M12 8V4M36 8V4" opacity=".45"/></svg>`;
+    case 'transformer':
+      return `<svg viewBox="0 0 48 32"><path d="M3 10h8M3 22h8M37 10h8M37 22h8"/><path d="M17 8v16M31 8v16" opacity=".45"/><path d="M13 10a4 4 0 0 1 0 8a4 4 0 0 1 0 4M35 10a4 4 0 0 0 0 8a4 4 0 0 0 0 4"/><path d="M20 8v16M28 8v16" opacity=".85"/></svg>`;
     case 'bell':
       return `<svg viewBox="0 0 48 32"><path d="M3 22h8M37 22h8"/><path d="M13 21h22"/><path d="M16 20V12c0-7 4-10 8-10s8 3 8 10v8"/><path d="M21 21c0 4 6 4 6 0" /><circle cx="27" cy="25" r="2.4"/><path d="M35 8c4 2 5 5 5 8" opacity=".5"/></svg>`;
     case 'resistor':

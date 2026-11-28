@@ -350,6 +350,8 @@ export class Diagram2D {
         return this.meterSymbol(comp, 'V');
       case 'relay':
         return this.relaySymbol(comp);
+      case 'transformer':
+        return this.transformerSymbol(comp);
       case 'bell':
         return this.bellSymbol(comp);
       case 'resistor':
@@ -424,6 +426,22 @@ export class Diagram2D {
       <circle class="bulb-body" cx="0" cy="0" r="30" fill="${PAPER}" stroke="${INK}" stroke-width="2.6"/>
       <path d="M -18.5 -18.5 L 18.5 18.5 M 18.5 -18.5 L -18.5 18.5" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>
       <circle cx="0" cy="0" r="30" fill="none" stroke="#e6b84e" stroke-width="1" opacity="0.5"/>
+    </g>`;
+  }
+
+  transformerSymbol(comp) {
+    const ratio = Math.max(0.1, Math.min(20, Number(comp.props.ratio) || 2));
+    return `<g>
+      <path d="M -92 -30 H -52 M -92 30 H -52 M 52 -30 H 92 M 52 30 H 92" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M -30 -30 A 11 11 0 0 1 -30 -8 A 11 11 0 0 1 -30 14 A 11 11 0 0 1 -30 30" fill="none" stroke="#b47937" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M 30 -30 A 11 11 0 0 0 30 -8 A 11 11 0 0 0 30 14 A 11 11 0 0 0 30 30" fill="none" stroke="#b47937" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M -52 -30 H -30 M -52 30 H -30 M 52 -30 H 30 M 52 30 H 30" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M -5 -42 V 42 M 5 -42 V 42" stroke="#6e7d84" stroke-width="2.6"/>
+      <circle cx="-30" cy="-30" r="3.6" fill="${ACCENT}"/>
+      <circle cx="30" cy="-30" r="3.6" fill="${ACCENT}"/>
+      <text x="-30" y="-50" text-anchor="middle" class="symbol-note">N₁</text>
+      <text x="30" y="-50" text-anchor="middle" class="symbol-note">N₂</text>
+      <text x="0" y="61" text-anchor="middle" class="symbol-note">N₂ / N₁ = ${formatNum(ratio, 1)}</text>
     </g>`;
   }
 
@@ -620,6 +638,8 @@ export class Diagram2D {
         return `${formatNum(Math.abs(d.reading || 0), 2)} V`;
       case 'relay':
         return d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
+      case 'transformer':
+        return `${formatNum(d.vp || 0, 1)} V → ${formatNum(d.vs || 0, 1)} V · n=${formatNum(comp.props.ratio, 1)}`;
       case 'bell':
         return d.ringing ? '响铃中' : '待机';
       case 'resistor':

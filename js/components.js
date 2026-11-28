@@ -219,12 +219,28 @@ export const TYPES = {
     defaults: { ron: 1.2, roff: 2000000, rgk: 10000, vth: 0.6, holdI: 0.001 },
     accent: '#c79cff',
   },
+  transformer: {
+    label: '变压器',
+    short: '变压器',
+    en: 'TRANSFORMER',
+    w: 184,
+    h: 126,
+    terminals: [
+      { id: 'p1', x: -92, y: -30, sym: 'P1' },
+      { id: 'p2', x: -92, y: 30, sym: 'P2' },
+      { id: 's1', x: 92, y: -30, sym: 'S1' },
+      { id: 's2', x: 92, y: 30, sym: 'S2' },
+    ],
+    defaults: { ratio: 2 },
+    accent: '#c6a7ff',
+  },
 };
 
 export const TYPE_GROUPS = [
   { id: 'source', label: '电源与负载', types: ['battery', 'bulb', 'motor', 'resistor', 'rheostat', 'bell'] },
   { id: 'meter', label: '测量仪表', types: ['ammeter', 'voltmeter'] },
   { id: 'control', label: '开关与控制', types: ['switch', 'relay'] },
+  { id: 'transform', label: '电磁变换', types: ['transformer'] },
   { id: 'semi', label: '半导体器件', types: ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr'] },
 ];
 
@@ -238,6 +254,7 @@ export const TYPE_ORDER = [
   'ammeter',
   'voltmeter',
   'relay',
+  'transformer',
   'bell',
   'diode',
   'led',
@@ -383,7 +400,28 @@ const RELAY = {
   ],
 };
 
-export const EXAMPLES = [SERIES, MEASURE, RELAY];
+/* 变压器变压：初级 6 V，次级接 10 Ω 负载 */
+const TRANSFORMER = {
+  id: 'transformer',
+  title: '变压器变压',
+  en: 'TRANSFORMER',
+  note: '理想变压器教学模型：次级电压 = 初级电压 × 匝数比。',
+  components: [
+    makeComponent('battery', 'bat1', 240, 480, { voltage: 6 }, 0),
+    makeComponent('switch', 'sw1', 450, 480, { closed: true }, 0),
+    makeComponent('transformer', 'tr1', 650, 300, { ratio: 2 }, 0),
+    makeComponent('resistor', 'rl1', 860, 300, { resistance: 10 }, 0),
+  ],
+  wires: [
+    wire('bat1', 'b', 'sw1', 'a'),
+    wire('sw1', 'b', 'tr1', 'p1', [{ x: 512, y: 270 }]),
+    wire('tr1', 'p2', 'bat1', 'a', [{ x: 558, y: 480 }]),
+    wire('tr1', 's1', 'rl1', 'a'),
+    wire('rl1', 'b', 'tr1', 's2', [{ x: 938, y: 330 }]),
+  ],
+};
+
+export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER];
 
 export function cloneExample(id = 'series') {
   const src = EXAMPLES.find((e) => e.id === id) || SERIES;

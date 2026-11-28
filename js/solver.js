@@ -124,6 +124,7 @@ function solveOnce(components, wires, states) {
 
   const nodeCount = rootToNode.size;
   const batteryList = components.filter((c) => c.type === 'battery');
+  const transformerList = components.filter((c) => c.type === 'transformer');
   const hiddenNodes = [];
   for (let i = 0; i < batteryList.length; i++) hiddenNodes.push(nodeCount + i);
 
@@ -134,7 +135,7 @@ function solveOnce(components, wires, states) {
   }
 
   const totalNodes = nodeCount + batteryList.length;
-  const branchCount = batteryList.length;
+  const branchCount = batteryList.length + transformerList.length * 2;
   const size = totalNodes - 1 + branchCount;
   const A = Array.from({ length: size }, () => new Array(size).fill(0));
   const rhs = new Array(size).fill(0);
@@ -305,6 +306,39 @@ function solveOnce(components, wires, states) {
         info.resistance = Math.max(Number(c.props.resistance) || 18, 0.1);
         info.elementKind = 'load';
         break;
+      case 'transformer': {
+        const ratio = Math.max(0.1, Math.min(20, Number(c.props.ratio) || 2));
+        const tIndex = transformerList.indexOf(c);
+        const bp = totalNodes - 1 + batteryList.length + tIndex * 2;
+        const bs = bp + 1;
+        info.elementKind = 'transformer';
+        info.ratio = ratio;
+        info.branchP = bp;
+        info.branchS = bs;
+        const p1 = node('p1');
+        const p2 = node('p2');
+        const s1 = node('s1');
+        const s2 = node('s2');
+        const stampNode = (row, nodeId, coefficient) => {
+          const col = getMi(nodeId);
+          if (col >= 0) A[row][col] += coefficient;
+        };
+        // Branch currents enter the dotted terminals.
+        if (p1 !== undefined) A[p1][bp] -= 1;
+        if (p2 !== undefined) A[p2][bp] += 1;
+        if (s1 !== undefined) A[s1][bs] -= 1;
+        if (s2 !== undefined) A[s2][bs] += 1;
+        // Weak reference for the isolated secondary winding.
+        if (s1 !== undefined) addResistor(s1, ground, 1e6);
+        // Ideal transformer: Vs = n*Vp, Ip = -n*Is.
+        stampNode(bp, s1, 1);
+        stampNode(bp, s2, -1);
+        stampNode(bp, p1, -ratio);
+        stampNode(bp, p2, ratio);
+        A[bs][bp] += 1;
+        A[bs][bs] += ratio;
+        break;
+      }
       default:
         break;
     }
@@ -350,6 +384,24 @@ function solveOnce(components, wires, states) {
       item.va = vn;
       item.vb = vp;
       item.extra.emf = Number(c.props.voltage) || 0;
+    } else if (c.type === 'transformer') {
+      const vp = v('p1') - v('p2');
+      const vs = v('s1') - v('s2');
+      const ip = solution[info.branchP] || 0;
+      const is = solution[info.branchS] || 0;
+      item.u = vp;
+      item.i = ip;
+      item.p = vp * ip;
+      item.vp = vp;
+      item.vs = vs;
+      item.ip = ip;
+      item.is = is;
+      item.secondaryU = vs;
+      item.secondaryI = is;
+      item.secondaryP = vs * is;
+      item.ratio = info.ratio;
+      item.va = v('p1');
+      item.vb = v('p2');
     } else if (c.type === 'relay') {
       const coilU = v('c0') - v('c1');
       const coilI = coilU / info.coilR;
@@ -509,7 +561,8 @@ function finalize(components, solved, states) {
       sourceVoltage = d.u;
     }
     sourcePower += Math.abs(d.p);
-    if (Math.abs(d.i) > 4.2) shortCircuit = true;
+    const emf = Math.abs(Number(b.props.voltage) || 0);
+    if (Math.abs(d.i) > 4.2 && Math.abs(d.u) < emf * 0.35) shortCircuit = true;
   }
   const active = Math.abs(mainCurrent) > 0.0007;
   const loadPower = loads.reduce((sum, c) => sum + Math.abs((solved.byId[c.id] || {}).p || 0), 0);
