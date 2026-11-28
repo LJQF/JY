@@ -96,7 +96,10 @@ function init() {
       if (selection?.kind === 'multi' && canvasFocus) ensureFocusInspector();
     },
     onCommit: (reason) => commit(reason),
-    onLiveChange: () => simulateNow(),
+    onLiveChange: () => {
+      simulateNow();
+      plotter?.render();
+    },
     onActivateComponent: () => {
       if (canvasFocus) ensureFocusInspector();
     },

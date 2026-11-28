@@ -954,6 +954,98 @@ export class Plotter {
     }
 
     drawXGrid();
+
+    if (autoSweep && xInfo) {
+      const target = this.components.find((comp) => comp.id === xInfo.id);
+      const currentR = Math.max(
+        0,
+        Math.min(autoSweep.maxR, Number(target?.props.value) || 0),
+      );
+      this.drawOperatingPoint(ctx, {
+        currentR,
+        pointMap,
+        infos,
+        groups,
+        mapX,
+        plotBottom,
+        plotH,
+        pad,
+        plotRight,
+      });
+    }
+  }
+
+  drawOperatingPoint(ctx, context) {
+    const {
+      currentR,
+      pointMap,
+      infos,
+      groups,
+      mapX,
+      plotBottom,
+      plotH,
+      pad,
+      plotRight,
+    } = context;
+    const xPixel = mapX(currentR);
+    if (!Number.isFinite(xPixel)) return;
+
+    ctx.save();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(214, 225, 217, 0.38)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xPixel, pad.top);
+    ctx.lineTo(xPixel, plotBottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const rText = Number(currentR.toFixed(1)).toString();
+    let lastLabelY = -Infinity;
+    for (const info of infos) {
+      const points = pointMap.get(info.key);
+      const y = interpolateCurve(points, currentR);
+      if (!Number.isFinite(y)) continue;
+      const group = groups.find((item) => item.series.includes(info));
+      if (!group) continue;
+      const yPixel = plotBottom - (y / (group.max || 1)) * plotH;
+      if (!Number.isFinite(yPixel)) continue;
+
+      ctx.beginPath();
+      ctx.arc(xPixel, yPixel, 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#fffdf7';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(xPixel, yPixel, 3.3, 0, Math.PI * 2);
+      ctx.fillStyle = info.color;
+      ctx.fill();
+
+      const text = `R ${rText} Ω · ${formatValue(y, info.unit)} ${info.unit}`;
+      ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
+      const textW = ctx.measureText(text).width;
+      const boxW = textW + 12;
+      let boxX = xPixel + 9;
+      if (boxX + boxW > plotRight - 4) boxX = xPixel - boxW - 9;
+      boxX = Math.max(pad.left + 4, boxX);
+      let boxY = yPixel - 22;
+      if (boxY < pad.top + 4) boxY = yPixel + 9;
+      if (boxY < lastLabelY + 17) boxY = lastLabelY + 17;
+      boxY = Math.min(plotBottom - 18, boxY);
+      lastLabelY = boxY;
+
+      ctx.fillStyle = 'rgba(4, 13, 19, 0.88)';
+      ctx.strokeStyle = info.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      roundRectPath(ctx, boxX, boxY, boxW, 16, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e7eee9';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, boxX + 6, boxY + 8.5);
+    }
+    ctx.restore();
   }
 
   destroy() {
@@ -973,6 +1065,23 @@ function niceCeil(value) {
   else if (norm <= 5) nice = 5;
   else nice = 10;
   return nice * pow;
+}
+
+function interpolateCurve(points, x) {
+  if (!points || !points.length) return null;
+  if (x <= points[0].x) return points[0].y;
+  const last = points[points.length - 1];
+  if (x >= last.x) return last.y;
+  for (let i = 1; i < points.length; i++) {
+    const b = points[i];
+    if (b.x < x) continue;
+    const a = points[i - 1];
+    const span = b.x - a.x;
+    if (span <= 1e-9) return b.y;
+    const t = (x - a.x) / span;
+    return a.y + (b.y - a.y) * t;
+  }
+  return last.y;
 }
 
 function formatAxis(value, unit) {
