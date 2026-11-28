@@ -886,8 +886,73 @@ body[data-view="3d"] .tool-3d {
   cursor: not-allowed;
 }
 
-#circuitBoard.is-dragging {
-  cursor: grabbing;
+#circuitBoard.is-zoomed {
+  cursor: grab;
+}
+
+#circuitBoard.is-dragging,
+#circuitBoard.is-panning,
+#circuitBoard.is-panning * {
+  cursor: grabbing !important;
+}
+
+.zoom-cluster {
+  position: absolute;
+  right: 16px;
+  bottom: 15px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid rgba(167, 206, 212, 0.16);
+  border-radius: 9px;
+  background: rgba(8, 20, 28, 0.82);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(12px);
+}
+
+.zoom-cluster button {
+  width: 27px;
+  height: 27px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: #8da0a5;
+  font-family: var(--mono);
+  font-size: 8px;
+  transition: color 0.16s ease, background 0.16s ease;
+}
+
+.zoom-cluster button:hover {
+  color: var(--teal);
+  background: rgba(89, 229, 214, 0.08);
+}
+
+.zoom-cluster button svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zoom-cluster #zoomValue {
+  width: 44px;
+  color: #d4e7e2;
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-cluster .zoom-fit {
+  margin-left: 2px;
+  border-left: 1px solid rgba(167, 206, 212, 0.12);
+  border-radius: 0 6px 6px 0;
 }
 
 .component {

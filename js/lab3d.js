@@ -434,10 +434,12 @@ export class Lab3D {
       this.componentRoots.set(comp.id, root);
       this.models.set(comp.id, model);
       model.snap?.();
-      const label = this.makeLabel(comp);
-      label.position.copy(root.position);
-      label.position.y += 1.05;
-      this.labelGroup.add(label);
+      if (comp.type !== 'ammeter' && comp.type !== 'voltmeter') {
+        const label = this.makeLabel(comp);
+        label.position.copy(root.position);
+        label.position.y += 1.05;
+        this.labelGroup.add(label);
+      }
     }
 
     this.labelGroup.visible = this.labelsVisible;
@@ -941,15 +943,85 @@ export class Lab3D {
     }
 
     const range = Number(comp.props.range) || (letter === 'A' ? 0.6 : 3);
+    const readout = this.makeMeterReadout(letter, range);
+    readout.sprite.position.set(0, 1.02, 0);
+    g.add(readout.sprite);
+    let lastReadoutKey = '';
+
     return {
       group: g,
       update: (d) => {
-        const reading = Math.abs(letter === 'A' ? d?.reading || 0 : d?.reading || 0);
+        const reading = Math.abs(d?.reading || 0);
         const ratio = THREE.MathUtils.clamp(reading / range, 0, 1.12);
         const target = 0.68 - ratio * 1.36;
         needlePivot.rotation.y += (target - needlePivot.rotation.y) * 0.16;
+        const valueText = d ? reading.toFixed(letter === 'A' ? 3 : 2) : '—';
+        const key = `${valueText}:${!!d?.overRange}`;
+        if (key !== lastReadoutKey) {
+          lastReadoutKey = key;
+          readout.draw(valueText, !!d?.overRange);
+        }
       },
     };
+  }
+
+  makeMeterReadout(letter, range) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 200;
+    const ctx = canvas.getContext('2d');
+    const accent = letter === 'A' ? '#70d8ce' : '#b4a5ff';
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.98,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(1.7, 0.53, 1);
+
+    const draw = (value, overRange) => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'rgba(5, 15, 22, 0.93)';
+      roundRect(ctx, 4, 4, 632, 192, 26);
+      ctx.fill();
+      ctx.strokeStyle = overRange ? 'rgba(255, 117, 102, 0.8)' : 'rgba(112, 216, 206, 0.46)';
+      ctx.lineWidth = 2.4;
+      roundRect(ctx, 4, 4, 632, 192, 26);
+      ctx.stroke();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(34, 35, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(202, 222, 220, 0.72)';
+      ctx.font = '600 18px "Microsoft YaHei", "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(letter === 'A' ? '电流表 · AMMETER' : '电压表 · VOLTMETER', 50, 36);
+
+      ctx.fillStyle = overRange ? '#ff9d90' : '#f1faf5';
+      ctx.font = '700 88px "Cascadia Mono", "Consolas", "Segoe UI", monospace';
+      ctx.fillText(value, 28, 125);
+      const valueWidth = ctx.measureText(value).width;
+      ctx.fillStyle = accent;
+      ctx.font = '700 36px "Segoe UI", sans-serif';
+      ctx.fillText(letter, 28 + valueWidth + 12, 128);
+
+      ctx.fillStyle = 'rgba(116, 140, 145, 0.78)';
+      ctx.font = '600 16px "Cascadia Mono", "Consolas", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`RANGE ${range} ${letter}`, 612, 168);
+      ctx.fillStyle = overRange ? 'rgba(255, 117, 102, 0.8)' : 'rgba(112, 216, 206, 0.35)';
+      ctx.fillRect(28, 160, 320, 2);
+      texture.needsUpdate = true;
+    };
+
+    draw('—', false);
+    return { sprite, draw };
   }
 
   makeRelay(comp) {

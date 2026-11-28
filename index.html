@@ -187,11 +187,23 @@
                   aria-label="二维电路图编辑区"
                   preserveAspectRatio="xMidYMid meet"
                 ></svg>
+                <div class="zoom-cluster" aria-label="画布缩放">
+                  <button type="button" id="zoomOut" title="缩小画布" aria-label="缩小画布">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" /></svg>
+                  </button>
+                  <button type="button" id="zoomValue" title="点击恢复 100%" aria-label="当前缩放，点击恢复">100%</button>
+                  <button type="button" id="zoomIn" title="放大画布" aria-label="放大画布">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8" /></svg>
+                  </button>
+                  <button type="button" id="zoomFit" class="zoom-fit" title="适应画布" aria-label="适应画布">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" /></svg>
+                  </button>
+                </div>
               </div>
               <div class="canvas-legend">
                 <span><i class="legend-flow"></i> 电流路径</span>
                 <span><i class="legend-terminal"></i> 接线柱</span>
-                <span class="legend-key"><kbd>V</kbd> 选择 <kbd>W</kbd> 接线 <kbd>R</kbd> 旋转</span>
+                <span class="legend-key">滚轮缩放 · 拖动空白平移 · <kbd>R</kbd> 旋转</span>
               </div>
             </div>
 
@@ -308,8 +320,8 @@
           </div>
           <div class="help-item">
             <span class="help-index">02</span>
-            <h3>连接导线</h3>
-            <p>依次点击两个金属接线柱。点击开关本体可直接通断；按 R 旋转选中元件。</p>
+            <h3>连接与缩放</h3>
+            <p>依次点击两个金属接线柱接线。滚轮缩放画布，拖动空白处平移；按 R 旋转选中元件。</p>
           </div>
           <div class="help-item">
             <span class="help-index">03</span>

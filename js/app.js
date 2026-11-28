@@ -64,6 +64,10 @@ function init() {
     onDeleteWire: (id) => deleteWire(id),
     onToast: (message) => showToast(message),
     onHint: (message) => setToolHint(message),
+    onZoomChange: (zoom) => {
+      const el = $('#zoomValue');
+      if (el) el.textContent = `${Math.round(zoom * 100)}%`;
+    },
   });
   diagram.setState(state);
   bindChrome();
@@ -948,6 +952,16 @@ function bindChrome() {
   }
   $('#undoBtn').addEventListener('click', undo);
   $('#redoBtn').addEventListener('click', redo);
+  $('#zoomIn').addEventListener('click', () => diagram.zoomBy(1.3));
+  $('#zoomOut').addEventListener('click', () => diagram.zoomBy(1 / 1.3));
+  $('#zoomValue').addEventListener('click', () => {
+    diagram.resetView();
+    showToast('画布缩放已恢复 100%');
+  });
+  $('#zoomFit').addEventListener('click', () => {
+    diagram.resetView();
+    setToolHint('已适应画布 · 滚轮缩放 / 拖动空白平移');
+  });
   $('#sampleSelect').addEventListener('change', (e) => loadExample(e.target.value));
   $('#resetExampleBtn').addEventListener('click', () => loadExample(state.id, true));
   $('#helpBtn').addEventListener('click', openHelp);
@@ -1009,6 +1023,7 @@ function loadExample(id, reset = false) {
   lastSnapshot = snapshot();
   diagram.setState(state);
   diagram.setMode('select');
+  diagram.resetView();
   setTool('select', true);
   if (lab3d) lab3d.setState(state, true);
   updateMeta();

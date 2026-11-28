@@ -27,10 +27,15 @@ export class Diagram2D {
     this.mode = 'select';
     this.pending = null;
     this.drag = null;
+    this.panDrag = null;
     this.hoverPoint = { x: 0, y: 0 };
     this.spaceDown = false;
     this.renderQueued = false;
+    this.view = { x: 0, y: 0, w: BOARD.w, h: BOARD.h };
+    this.minZoom = 1;
+    this.maxZoom = 4.5;
     this.bindEvents();
+    this.applyView();
   }
 
   setState(state) {
@@ -478,6 +483,22 @@ export class Diagram2D {
       this.options.onAddComponent?.(type, this.snap(p.x), this.snap(p.y));
     });
     this.svg.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.svg.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.state || this.drag || this.panDrag) return;
+        e.preventDefault();
+        if (!e.deltaY) return;
+        const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.045 : 0.0015));
+        this.zoomBy(clamp(factor, 0.6, 1.7), { clientX: e.clientX, clientY: e.clientY });
+      },
+      { passive: false },
+    );
+    this.svg.addEventListener('dblclick', (e) => {
+      if (!this.state) return;
+      if (e.target.closest?.('.component') || e.target.closest?.('.terminal') || e.target.closest?.('[data-wire]')) return;
+      this.zoomBy(1.6, { clientX: e.clientX, clientY: e.clientY });
+    });
   }
 
   bindDynamic() {
@@ -485,6 +506,12 @@ export class Diagram2D {
   }
 
   onPointerDown(e) {
+    if (!this.state) return;
+    if (e.button === 1) {
+      e.preventDefault();
+      this.startPan(e);
+      return;
+    }
     if (e.button !== 0) return;
     const target = e.target;
     const termEl = target.closest?.('.terminal');
@@ -535,16 +562,29 @@ export class Diagram2D {
       return;
     }
 
-    if (this.pending) {
-      this.pending = null;
-      this.render();
-    }
-    this.options.onSelect?.(null);
+    this.startPan(e);
   }
 
   onPointerMove(e) {
     const p = this.toBoard(e.clientX, e.clientY);
     this.hoverPoint = p;
+    if (this.panDrag) {
+      const dx = e.clientX - this.panDrag.startX;
+      const dy = e.clientY - this.panDrag.startY;
+      if (Math.abs(dx) + Math.abs(dy) > 2) this.panDrag.moved = true;
+      if (this.panDrag.moved) {
+        const nextX = this.panDrag.viewX - dx / this.panDrag.scaleX;
+        const nextY = this.panDrag.viewY - dy / this.panDrag.scaleY;
+        const nx = clamp(nextX, 0, Math.max(0, BOARD.w - this.view.w));
+        const ny = clamp(nextY, 0, Math.max(0, BOARD.h - this.view.h));
+        if (Math.abs(nx - this.view.x) > 0.01 || Math.abs(ny - this.view.y) > 0.01) {
+          this.view.x = nx;
+          this.view.y = ny;
+          this.applyView();
+        }
+      }
+      return;
+    }
     if (this.drag) {
       const comp = this.state.components.find((c) => c.id === this.drag.id);
       if (!comp) return;
@@ -576,6 +616,22 @@ export class Diagram2D {
   }
 
   onPointerUp(e) {
+    if (this.panDrag) {
+      const pan = this.panDrag;
+      this.panDrag = null;
+      this.svg.classList.remove('is-panning');
+      try {
+        this.svg.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+      if (!pan.moved) {
+        if (this.pending) {
+          this.pending = null;
+          this.render();
+        }
+        this.options.onSelect?.(null);
+      }
+      return;
+    }
     if (!this.drag) return;
     const drag = this.drag;
     const comp = this.state.components.find((c) => c.id === drag.id);
@@ -633,6 +689,75 @@ export class Diagram2D {
     this.state.wires.push({ id: uid('w'), a, b, via: null });
     this.options.onCommit?.('wire');
     this.render();
+  }
+
+  getZoom() {
+    return BOARD.w / this.view.w;
+  }
+
+  applyView() {
+    const v = this.view;
+    this.svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+    this.svg.classList.toggle('is-zoomed', this.getZoom() > 1.001);
+    this.options.onZoomChange?.(this.getZoom());
+  }
+
+  clampView() {
+    const z = clamp(this.getZoom(), this.minZoom, this.maxZoom);
+    this.view.w = BOARD.w / z;
+    this.view.h = BOARD.h / z;
+    this.view.x = clamp(this.view.x, 0, Math.max(0, BOARD.w - this.view.w));
+    this.view.y = clamp(this.view.y, 0, Math.max(0, BOARD.h - this.view.h));
+  }
+
+  zoomBy(factor, anchorClient = null) {
+    if (!this.state) return;
+    const oldZoom = this.getZoom();
+    const newZoom = clamp(oldZoom * factor, this.minZoom, this.maxZoom);
+    if (Math.abs(newZoom - oldZoom) < 0.0005) return;
+    const oldW = this.view.w;
+    const oldH = this.view.h;
+    const newW = BOARD.w / newZoom;
+    const newH = BOARD.h / newZoom;
+    const anchor = anchorClient
+      ? this.toBoard(anchorClient.clientX, anchorClient.clientY)
+      : { x: this.view.x + oldW / 2, y: this.view.y + oldH / 2 };
+    const rx = clamp((anchor.x - this.view.x) / oldW, 0, 1);
+    const ry = clamp((anchor.y - this.view.y) / oldH, 0, 1);
+    this.view.w = newW;
+    this.view.h = newH;
+    this.view.x = anchor.x - rx * newW;
+    this.view.y = anchor.y - ry * newH;
+    this.clampView();
+    this.applyView();
+  }
+
+  resetView() {
+    this.view = { x: 0, y: 0, w: BOARD.w, h: BOARD.h };
+    this.panDrag = null;
+    this.applyView();
+  }
+
+  startPan(e) {
+    if (this.panDrag) return;
+    const ctm = this.svg.getScreenCTM();
+    const hadPending = !!this.pending;
+    this.pending = null;
+    this.panDrag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      viewX: this.view.x,
+      viewY: this.view.y,
+      scaleX: ctm?.a || 1,
+      scaleY: ctm?.d || 1,
+      moved: false,
+    };
+    try {
+      this.svg.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    this.svg.classList.add('is-panning');
+    if (hadPending) this.render();
   }
 
   snap(v) {
