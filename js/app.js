@@ -10,7 +10,6 @@ import {
 } from './components.js';
 import { simulate } from './solver.js';
 import { Diagram2D } from './diagram2d.js';
-import { Lab3D } from './lab3d.js';
 
 const STORE_KEY = 'volt-lab.circuit.v1';
 const MAX_HISTORY = 60;
@@ -26,6 +25,8 @@ let state = loadState();
 let sim = null;
 let diagram = null;
 let lab3d = null;
+let Lab3DClass = null;
+let lab3dModulePromise = null;
 let undoStack = [];
 let redoStack = [];
 let lastSnapshot = snapshot();
@@ -621,10 +622,11 @@ function bindInspector(comp) {
   $('[data-action="delete"]', body)?.addEventListener('click', () => deleteComponent(comp.id));
   $('[data-action="locate"]', body)?.addEventListener('click', () => {
     setView('3d');
-    if (lab3d) {
-      lab3d.setSelected({ kind: 'component', id: comp.id });
-      setTimeout(() => lab3d?.focusSelected(), 350);
-    }
+    ensure3D().then((instance) => {
+      if (!instance) return;
+      instance.setSelected({ kind: 'component', id: comp.id });
+      setTimeout(() => instance.focusSelected(), 400);
+    });
   });
 }
 
@@ -815,10 +817,34 @@ function updateTip() {
 /* 3D                                                                  */
 /* ------------------------------------------------------------------ */
 
-function ensure3D() {
-  if (lab3d || threeInitFailed) return lab3d;
+async function ensure3D() {
+  if (lab3d) return lab3d;
+  if (threeInitFailed) return null;
+  const loading = $('#threeLoading');
+  if (loading) loading.hidden = false;
+
+  if (!Lab3DClass) {
+    try {
+      if (!lab3dModulePromise) lab3dModulePromise = import('./lab3d.js');
+      const mod = await lab3dModulePromise;
+      Lab3DClass = mod.Lab3D;
+    } catch (err) {
+      console.error(err);
+      threeInitFailed = true;
+      if (loading) loading.hidden = true;
+      $('#webglFallback').hidden = false;
+      showToast('3D 引擎加载失败，请刷新页面重试');
+      return null;
+    }
+  }
+
+  if (lab3d) {
+    if (loading) loading.hidden = true;
+    return lab3d;
+  }
+
   try {
-    lab3d = new Lab3D($('#lab3d'), {
+    lab3d = new Lab3DClass($('#lab3d'), {
       onComponentClick: (id) => handle3DComponentClick(id),
       onSelect: (selection) => {
         state.selected = selection;
@@ -847,6 +873,8 @@ function ensure3D() {
     $('#webglFallback').hidden = false;
     showToast('3D 视图初始化失败');
     return null;
+  } finally {
+    if (loading) loading.hidden = true;
   }
   return lab3d;
 }
@@ -886,13 +914,13 @@ function setView(view, { silent = false } = {}) {
   $('#view3d').classList.toggle('is-active', view === '3d');
   for (const btn of $$('.view-btn')) btn.classList.toggle('is-active', btn.dataset.view === view);
   if (view === '3d') {
-    const instance = ensure3D();
-    if (instance) {
+    ensure3D().then((instance) => {
+      if (!instance || currentView !== '3d') return;
       requestAnimationFrame(() => {
         instance.show();
         instance.resize();
       });
-    }
+    });
     setToolHint('拖动旋转 · 滚轮缩放 · 点击元件选择');
   } else {
     lab3d?.hide();
