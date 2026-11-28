@@ -818,7 +818,7 @@ function updateTip() {
 /* ------------------------------------------------------------------ */
 
 async function ensure3D() {
-  if (lab3d) return lab3d;
+  if (lab3d?.ready) return lab3d;
   if (threeInitFailed) return null;
   const loading = $('#threeLoading');
   if (loading) loading.hidden = false;
@@ -860,6 +860,7 @@ async function ensure3D() {
     });
     if (!lab3d.ready) {
       threeInitFailed = true;
+      lab3d = null;
       $('#webglFallback').hidden = false;
       return null;
     }
@@ -870,6 +871,7 @@ async function ensure3D() {
   } catch (err) {
     console.error(err);
     threeInitFailed = true;
+    lab3d = null;
     $('#webglFallback').hidden = false;
     showToast('3D 视图初始化失败');
     return null;
