@@ -20,14 +20,41 @@ export const TYPES = {
     label: '开关',
     short: '开关',
     en: 'SWITCH',
-    w: 96,
-    h: 58,
+    w: 150,
+    h: 100,
     terminals: [
       { id: 'a', x: -62, y: 0 },
       { id: 'b', x: 62, y: 0 },
+      { id: 'nc', x: 62, y: 0 },
     ],
-    defaults: { closed: true },
+    defaults: { switchType: 'spst', closed: true, position: 'no' },
     accent: '#6ee7d8',
+  },
+  resistor: {
+    label: '定值电阻',
+    short: '电阻',
+    en: 'RESISTOR',
+    w: 104,
+    h: 62,
+    terminals: [
+      { id: 'a', x: -56, y: 0 },
+      { id: 'b', x: 56, y: 0 },
+    ],
+    defaults: { resistance: 10 },
+    accent: '#d8a45c',
+  },
+  motor: {
+    label: '直流电机',
+    short: '电机',
+    en: 'DC MOTOR',
+    w: 96,
+    h: 88,
+    terminals: [
+      { id: 'a', x: -58, y: 0 },
+      { id: 'b', x: 58, y: 0 },
+    ],
+    defaults: { resistance: 22, ratedV: 6 },
+    accent: '#6fd1ff',
   },
   bulb: {
     label: '小灯泡',
@@ -84,14 +111,15 @@ export const TYPES = {
   relay: {
     label: '电磁继电器',
     short: '继电器',
-    en: 'RELAY',
-    w: 180,
-    h: 116,
+    en: 'SPDT RELAY',
+    w: 196,
+    h: 140,
     terminals: [
-      { id: 'c0', x: -96, y: 30, sym: 'C' },
-      { id: 'c1', x: 96, y: 30, sym: 'C' },
-      { id: 'k0', x: -96, y: -30, sym: 'K' },
-      { id: 'k1', x: 96, y: -30, sym: 'K' },
+      { id: 'c0', x: -104, y: 38, sym: 'C' },
+      { id: 'c1', x: 104, y: 38, sym: 'C' },
+      { id: 'k0', x: -104, y: -38, sym: 'COM' },
+      { id: 'k1', x: 104, y: -38, sym: 'NO' },
+      { id: 'nc', x: 104, y: 0, sym: 'NC' },
     ],
     defaults: { coilR: 90, pullIn: 0.03, release: 0.014 },
     accent: '#84b8ff',
@@ -109,9 +137,132 @@ export const TYPES = {
     defaults: { resistance: 18, ratedV: 3 },
     accent: '#ffd36b',
   },
+  diode: {
+    label: '二极管',
+    short: '二极管',
+    en: 'DIODE',
+    w: 86,
+    h: 66,
+    terminals: [
+      { id: 'a', x: -50, y: 0, sym: 'A' },
+      { id: 'b', x: 50, y: 0, sym: 'K' },
+    ],
+    defaults: { vf: 0.65, ron: 2, roff: 50000000 },
+    accent: '#8fa8ff',
+  },
+  led: {
+    label: '发光二极管',
+    short: 'LED',
+    en: 'LIGHT EMITTING DIODE',
+    w: 96,
+    h: 80,
+    terminals: [
+      { id: 'a', x: -54, y: 0, sym: 'A' },
+      { id: 'b', x: 54, y: 0, sym: 'K' },
+    ],
+    defaults: { vf: 1.8, ron: 15, roff: 50000000, color: '#ff5b4d' },
+    accent: '#ff7a68',
+  },
+  npn: {
+    label: 'NPN 三极管',
+    short: 'NPN',
+    en: 'NPN TRANSISTOR',
+    w: 132,
+    h: 128,
+    terminals: [
+      { id: 'b', x: -66, y: 0, sym: 'B' },
+      { id: 'c', x: 42, y: -60, sym: 'C' },
+      { id: 'e', x: 42, y: 60, sym: 'E' },
+    ],
+    defaults: { rbe: 10000, ron: 1.2, roff: 2000000, vth: 0.68, vhold: 0.55 },
+    accent: '#7ed6ff',
+  },
+  pnp: {
+    label: 'PNP 三极管',
+    short: 'PNP',
+    en: 'PNP TRANSISTOR',
+    w: 132,
+    h: 128,
+    terminals: [
+      { id: 'b', x: -66, y: 0, sym: 'B' },
+      { id: 'c', x: 42, y: 60, sym: 'C' },
+      { id: 'e', x: 42, y: -60, sym: 'E' },
+    ],
+    defaults: { rbe: 10000, ron: 1.2, roff: 2000000, vth: 0.68, vhold: 0.55 },
+    accent: '#ffad7a',
+  },
+  mosfet: {
+    label: 'N 沟道场效应管',
+    short: 'MOSFET',
+    en: 'N-CHANNEL MOSFET',
+    w: 132,
+    h: 128,
+    terminals: [
+      { id: 'g', x: -66, y: 0, sym: 'G' },
+      { id: 'd', x: 42, y: -60, sym: 'D' },
+      { id: 's', x: 42, y: 60, sym: 'S' },
+    ],
+    defaults: { rgs: 1000000, ron: 0.8, roff: 2000000, vth: 2.1, vhold: 1.5 },
+    accent: '#78e4b0',
+  },
+  scr: {
+    label: '可控硅',
+    short: '可控硅',
+    en: 'THYRISTOR',
+    w: 132,
+    h: 128,
+    terminals: [
+      { id: 'a', x: 42, y: -60, sym: 'A' },
+      { id: 'k', x: 42, y: 60, sym: 'K' },
+      { id: 'g', x: -66, y: 0, sym: 'G' },
+    ],
+    defaults: { ron: 1.2, roff: 2000000, rgk: 10000, vth: 0.6, holdI: 0.001 },
+    accent: '#c79cff',
+  },
 };
 
-export const TYPE_ORDER = ['battery', 'switch', 'bulb', 'rheostat', 'ammeter', 'voltmeter', 'relay', 'bell'];
+export const TYPE_GROUPS = [
+  { id: 'source', label: '电源与负载', types: ['battery', 'bulb', 'motor', 'resistor', 'rheostat', 'bell'] },
+  { id: 'meter', label: '测量仪表', types: ['ammeter', 'voltmeter'] },
+  { id: 'control', label: '开关与控制', types: ['switch', 'relay'] },
+  { id: 'semi', label: '半导体器件', types: ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr'] },
+];
+
+export const TYPE_ORDER = [
+  'battery',
+  'switch',
+  'bulb',
+  'rheostat',
+  'resistor',
+  'motor',
+  'ammeter',
+  'voltmeter',
+  'relay',
+  'bell',
+  'diode',
+  'led',
+  'npn',
+  'pnp',
+  'mosfet',
+  'scr',
+];
+
+export function getTerminals(comp) {
+  if (comp.type === 'switch' && comp.props?.switchType === 'spdt') {
+    return [
+      { id: 'a', x: -74, y: 0, sym: 'COM' },
+      { id: 'b', x: 74, y: -30, sym: 'NO' },
+      { id: 'nc', x: 74, y: 30, sym: 'NC' },
+    ];
+  }
+  if (comp.type === 'switch') {
+    return [
+      { id: 'a', x: -62, y: 0 },
+      { id: 'b', x: 62, y: 0 },
+    ];
+  }
+  return TYPES[comp.type].terminals;
+}
 
 export function makeComponent(type, id, x, y, props = {}, rot = 0) {
   const def = TYPES[type];
@@ -287,8 +438,7 @@ export function componentBounds(comp) {
 }
 
 export function terminalLocal(comp, terminalId) {
-  const def = TYPES[comp.type];
-  return def.terminals.find((t) => t.id === terminalId) || null;
+  return getTerminals(comp).find((t) => t.id === terminalId) || null;
 }
 
 export function terminalPoint(comp, terminalId) {

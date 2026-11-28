@@ -1,46 +1,81 @@
-/* 直流电路求解器：改进节点法（MNA）+ 继电器状态迭代
-   面向中学电学实验：理想电压源 + 内阻、线性电阻负载、理想化电表。 */
+/* 直流电路求解器：改进节点法（MNA）
+   支持线性负载、二极管/LED、BJT、MOSFET、SCR、SPDT 开关与继电器。
+   半导体采用面向教学的简化开关模型，并通过状态迭代收敛。 */
 
-import { TYPES, terminalLocal } from './components.js';
+import { getTerminals, terminalLocal } from './components.js';
 
 const OPEN_SWITCH_R = 0.0015;
-const RELAY_CONTACT_R = 0.002;
+const CONTACT_R = 0.002;
 const AMMETER_R = 0.01;
 const VOLTMETER_R = 1e6;
 const WIRE_LEAK = 1e-10;
 
+const STATEFUL = new Set(['relay', 'diode', 'led', 'npn', 'pnp', 'mosfet', 'scr']);
+
 export function simulate(components, wires) {
   if (!components.length) return emptyResult();
-  let relayStates = {};
+
+  const states = {};
   for (const c of components) {
-    if (c.type === 'relay') relayStates[c.id] = !!c._relayState;
+    if (STATEFUL.has(c.type)) {
+      states[c.id] = c.type === 'relay' ? !!c._relayState : !!c._switchState;
+    }
   }
 
-  let solved = solveOnce(components, wires, relayStates);
-  for (let iter = 0; iter < 12; iter++) {
+  let solved = solveOnce(components, wires, states);
+  for (let iter = 0; iter < 20; iter++) {
     let changed = false;
-    const next = { ...relayStates };
+    const next = { ...states };
     for (const c of components) {
-      if (c.type !== 'relay') continue;
-      const reading = solved.byId[c.id];
-      if (!reading) continue;
-      const coilI = Math.abs(reading.i || 0);
-      const prev = !!relayStates[c.id];
-      const pullIn = Number(c.props.pullIn) || 0.03;
-      const release = Number(c.props.release) || 0.014;
-      next[c.id] = prev ? coilI > release : coilI > pullIn;
-      if (next[c.id] !== prev) changed = true;
+      if (!STATEFUL.has(c.type)) continue;
+      const d = solved.byId[c.id];
+      if (!d) continue;
+      const prev = !!states[c.id];
+      let on = prev;
+      if (c.type === 'relay') {
+        const coilI = Math.abs(d.i || 0);
+        const pullIn = Number(c.props.pullIn) || 0.03;
+        const release = Number(c.props.release) || 0.014;
+        on = prev ? coilI > release : coilI > pullIn;
+      } else if (c.type === 'diode' || c.type === 'led') {
+        const vf = Math.max(0, Number(c.props.vf) || (c.type === 'led' ? 1.8 : 0.65));
+        on = prev ? d.u > -0.06 : d.u > vf;
+      } else if (c.type === 'npn') {
+        const vth = Number(c.props.vth) || 0.68;
+        const vhold = Number(c.props.vhold) || 0.55;
+        on = prev
+          ? d.ube > vhold && d.uce > -0.06
+          : d.ube > vth && d.uce > 0.15;
+      } else if (c.type === 'pnp') {
+        const vth = Number(c.props.vth) || 0.68;
+        const vhold = Number(c.props.vhold) || 0.55;
+        on = prev
+          ? d.ueb > vhold && d.uec > -0.06
+          : d.ueb > vth && d.uec > 0.15;
+      } else if (c.type === 'mosfet') {
+        const vth = Number(c.props.vth) || 2.1;
+        const vhold = Number(c.props.vhold) || 1.5;
+        on = prev
+          ? d.ugs > vhold && d.uds > -0.06
+          : d.ugs > vth && d.uds > 0.15;
+      } else if (c.type === 'scr') {
+        const vth = Number(c.props.vth) || 0.6;
+        const holdI = Number(c.props.holdI) || 0.001;
+        on = prev ? Math.abs(d.i || 0) > holdI : d.ugk > vth && d.uak > 0.4;
+      }
+      if (on !== prev) changed = true;
+      next[c.id] = on;
     }
     if (!changed) {
-      attachDerived(components, solved, relayStates);
-      return finalize(components, solved, relayStates);
+      attachDerived(components, solved, states);
+      return finalize(components, solved, states);
     }
-    relayStates = next;
-    solved = solveOnce(components, wires, relayStates);
+    for (const key of Object.keys(states)) states[key] = next[key];
+    solved = solveOnce(components, wires, states);
   }
 
-  attachDerived(components, solved, relayStates);
-  return finalize(components, solved, relayStates);
+  attachDerived(components, solved, states);
+  return finalize(components, solved, states);
 }
 
 function emptyResult() {
@@ -49,6 +84,7 @@ function emptyResult() {
     voltages: [],
     ground: 0,
     relayStates: {},
+    states: {},
     active: false,
     shortCircuit: false,
     mainCurrent: 0,
@@ -62,12 +98,12 @@ function emptyResult() {
   };
 }
 
-function solveOnce(components, wires, relayStates) {
+function solveOnce(components, wires, states) {
   const uf = new UnionFind();
   const compMap = new Map(components.map((c) => [c.id, c]));
 
   for (const c of components) {
-    for (const t of TYPES[c.type].terminals) uf.add(`${c.id}:${t.id}`);
+    for (const t of getTerminals(c)) uf.add(`${c.id}:${t.id}`);
   }
 
   for (const w of wires) {
@@ -110,13 +146,13 @@ function solveOnce(components, wires, relayStates) {
   }
   const getMi = (node) => (node === ground ? -1 : mi[node]);
 
-  // 每个节点对地加极小的漏电导，避免悬空网络奇异
   for (let i = 0; i < totalNodes; i++) {
     const r = getMi(i);
     if (r >= 0) A[r][r] += WIRE_LEAK;
   }
 
   const addResistor = (a, b, resistance) => {
+    if (a === undefined || b === undefined) return;
     if (!Number.isFinite(resistance) || resistance <= 0) return;
     const ra = getMi(a);
     const rb = getMi(b);
@@ -140,7 +176,6 @@ function solveOnce(components, wires, relayStates) {
     const hidden = hiddenNodes[batteryList.indexOf(bat)];
     const internal = Math.max(Number(bat.props.internal) || 0, 0.0001);
     addResistor(nodeB, hidden, internal);
-    // 电压源：hidden(正) - nodeA(负) = emf
     const rp = getMi(hidden);
     const rn = getMi(nodeA);
     const row = totalNodes - 1 + branchOffset;
@@ -158,21 +193,35 @@ function solveOnce(components, wires, relayStates) {
 
   const elementInfo = new Map();
   for (const c of components) {
-    const na = nodeOfKey.get(`${c.id}:a`);
-    const nb = nodeOfKey.get(`${c.id}:b`);
-    const info = { type: c.type, na, nb, resistance: null, elementKind: 'none' };
+    const nodes = {};
+    for (const t of getTerminals(c)) nodes[t.id] = nodeOfKey.get(`${c.id}:${t.id}`);
+    const info = { type: c.type, nodes, resistance: null, elementKind: 'none' };
+    const state = !!states[c.id];
+    const node = (id) => nodes[id];
+
     switch (c.type) {
       case 'battery':
         info.elementKind = 'battery';
         info.hidden = hiddenNodes[batteryList.indexOf(c)];
         info.internal = Math.max(Number(c.props.internal) || 0, 0.0001);
         break;
-      case 'switch':
-        if (c.props.closed) {
+      case 'switch': {
+        const spdt = c.props.switchType === 'spdt';
+        const position = c.props.position === 'nc' ? 'nc' : 'no';
+        info.spdt = spdt;
+        info.position = position;
+        info.closed = spdt ? true : !!c.props.closed;
+        if (spdt) {
+          info.selected = position;
           info.resistance = OPEN_SWITCH_R;
-          info.elementKind = 'switch-closed';
+          addResistor(node('a'), node(position === 'no' ? 'b' : 'nc'), OPEN_SWITCH_R);
+        } else if (c.props.closed) {
+          info.resistance = OPEN_SWITCH_R;
+          addResistor(node('a'), node('b'), OPEN_SWITCH_R);
         }
+        info.elementKind = 'switch';
         break;
+      }
       case 'bulb':
         info.resistance = Math.max(Number(c.props.resistance) || 8.33, 0.05);
         info.elementKind = 'load';
@@ -184,6 +233,14 @@ function solveOnce(components, wires, relayStates) {
         info.elementKind = 'load';
         break;
       }
+      case 'resistor':
+        info.resistance = Math.max(Number(c.props.resistance) || 10, 0.05);
+        info.elementKind = 'load';
+        break;
+      case 'motor':
+        info.resistance = Math.max(Number(c.props.resistance) || 22, 0.1);
+        info.elementKind = 'motor';
+        break;
       case 'ammeter':
         info.resistance = AMMETER_R;
         info.elementKind = 'meter';
@@ -192,25 +249,55 @@ function solveOnce(components, wires, relayStates) {
         info.resistance = VOLTMETER_R;
         info.elementKind = 'meter';
         break;
+      case 'diode':
+      case 'led': {
+        info.on = state;
+        info.vf = Math.max(0, Number(c.props.vf) || (c.type === 'led' ? 1.8 : 0.65));
+        info.ron = Math.max(Number(c.props.ron) || 2, 0.05);
+        info.roff = Math.max(Number(c.props.roff) || 5e7, 1e4);
+        info.resistance = state ? info.ron : info.roff;
+        addResistor(node('a'), node('b'), info.resistance);
+        info.elementKind = c.type;
+        break;
+      }
+      case 'npn':
+      case 'pnp': {
+        info.on = state;
+        info.rbe = Math.max(Number(c.props.rbe) || 10000, 1);
+        info.ron = Math.max(Number(c.props.ron) || 1.2, 0.05);
+        info.roff = Math.max(Number(c.props.roff) || 2e6, 1e4);
+        addResistor(node('b'), node('e'), info.rbe);
+        addResistor(node('c'), node('e'), state ? info.ron : info.roff);
+        info.elementKind = c.type;
+        break;
+      }
+      case 'mosfet': {
+        info.on = state;
+        info.rgs = Math.max(Number(c.props.rgs) || 1e6, 1000);
+        info.ron = Math.max(Number(c.props.ron) || 0.8, 0.05);
+        info.roff = Math.max(Number(c.props.roff) || 2e6, 1e4);
+        addResistor(node('g'), node('s'), info.rgs);
+        addResistor(node('d'), node('s'), state ? info.ron : info.roff);
+        info.elementKind = 'mosfet';
+        break;
+      }
+      case 'scr': {
+        info.on = state;
+        info.rgk = Math.max(Number(c.props.rgk) || 10000, 10);
+        info.ron = Math.max(Number(c.props.ron) || 1.2, 0.05);
+        info.roff = Math.max(Number(c.props.roff) || 2e6, 1e4);
+        addResistor(node('g'), node('k'), info.rgk);
+        addResistor(node('a'), node('k'), state ? info.ron : info.roff);
+        info.elementKind = 'scr';
+        break;
+      }
       case 'relay': {
-        const c0 = nodeOfKey.get(`${c.id}:c0`);
-        const c1 = nodeOfKey.get(`${c.id}:c1`);
-        const k0 = nodeOfKey.get(`${c.id}:k0`);
-        const k1 = nodeOfKey.get(`${c.id}:k1`);
-        info.coilA = c0;
-        info.coilB = c1;
-        info.contactA = k0;
-        info.contactB = k1;
+        info.engaged = state;
         info.coilR = Math.max(Number(c.props.coilR) || 90, 0.1);
-        info.engaged = !!relayStates[c.id];
-        if (c0 !== undefined && c1 !== undefined) {
-          addResistor(c0, c1, info.coilR);
-          info.coilStamped = true;
-        }
-        if (info.engaged && k0 !== undefined && k1 !== undefined) {
-          addResistor(k0, k1, RELAY_CONTACT_R);
-          info.contactStamped = true;
-        }
+        info.contactPath = state ? 'no' : 'nc';
+        addResistor(node('c0'), node('c1'), info.coilR);
+        addResistor(node('k0'), node(state ? 'k1' : 'nc'), CONTACT_R);
+        info.resistance = CONTACT_R;
         info.elementKind = 'relay';
         break;
       }
@@ -221,8 +308,13 @@ function solveOnce(components, wires, relayStates) {
       default:
         break;
     }
-    if (info.resistance && info.na !== undefined && info.nb !== undefined) {
-      addResistor(info.na, info.nb, info.resistance);
+    if (
+      ['bulb', 'rheostat', 'resistor', 'motor', 'ammeter', 'voltmeter', 'bell'].includes(c.type) &&
+      info.resistance &&
+      node('a') !== undefined &&
+      node('b') !== undefined
+    ) {
+      addResistor(node('a'), node('b'), info.resistance);
     }
     elementInfo.set(c.id, info);
   }
@@ -237,7 +329,7 @@ function solveOnce(components, wires, relayStates) {
   const byId = {};
   for (const c of components) {
     const info = elementInfo.get(c.id);
-    const v = (idx) => (idx === undefined ? 0 : voltages[idx] || 0);
+    const v = (id) => (info.nodes[id] === undefined ? 0 : voltages[info.nodes[id]] || 0);
     const item = {
       id: c.id,
       type: c.type,
@@ -248,53 +340,135 @@ function solveOnce(components, wires, relayStates) {
       vb: 0,
       extra: {},
     };
-    if (c.type === 'relay') {
-      const coilU = v(info.coilA) - v(info.coilB);
-      const coilI = info.coilStamped ? coilU / info.coilR : 0;
-      const contactU = v(info.contactA) - v(info.contactB);
-      const contactI = info.contactStamped ? contactU / RELAY_CONTACT_R : 0;
+
+    if (c.type === 'battery') {
+      const vp = v('b');
+      const vn = v('a');
+      item.u = vp - vn;
+      item.i = ((voltages[info.hidden] || 0) - vp) / info.internal;
+      item.p = item.u * item.i;
+      item.va = vn;
+      item.vb = vp;
+      item.extra.emf = Number(c.props.voltage) || 0;
+    } else if (c.type === 'relay') {
+      const coilU = v('c0') - v('c1');
+      const coilI = coilU / info.coilR;
+      const contactA = info.engaged ? 'k1' : 'nc';
+      const contactU = v('k0') - v(contactA);
+      const contactI = contactU / CONTACT_R;
       item.u = coilU;
       item.i = coilI;
       item.p = coilU * coilI;
       item.engaged = !!info.engaged;
       item.contactU = contactU;
       item.contactI = contactI;
-      item.va = v(info.contactA);
-      item.vb = v(info.contactB);
-    } else if (c.type === 'battery') {
-      const vp = v(info.nb);
-      const vn = v(info.na);
-      item.u = vp - vn;
-      item.i = (v(info.hidden) - vp) / info.internal;
+      item.contactPath = info.contactPath;
+      item.va = v('k0');
+      item.vb = v(contactA);
+    } else if (c.type === 'switch') {
+      const target = info.spdt ? (info.position === 'no' ? 'b' : 'nc') : 'b';
+      item.u = v('a') - v(target);
+      item.i = info.closed ? item.u / OPEN_SWITCH_R : 0;
       item.p = item.u * item.i;
-      item.va = vn;
-      item.vb = vp;
-      item.extra.emf = Number(c.props.voltage) || 0;
+      item.closed = info.closed;
+      item.position = info.position;
+      item.spdt = info.spdt;
+      item.va = v('a');
+      item.vb = v(target);
+    } else if (c.type === 'diode' || c.type === 'led') {
+      item.u = v('a') - v('b');
+      item.i = info.on ? item.u / info.ron : 0;
+      item.p = item.u * item.i;
+      item.on = !!info.on;
+      item.vf = info.vf;
+      item.va = v('a');
+      item.vb = v('b');
+      if (c.type === 'led') item.color = c.props.color || '#ff5b4d';
+    } else if (c.type === 'npn' || c.type === 'pnp') {
+      const baseU = c.type === 'npn' ? v('b') - v('e') : v('e') - v('b');
+      const ceU = c.type === 'npn' ? v('c') - v('e') : v('e') - v('c');
+      const ib = baseU / info.rbe;
+      const ic = ceU / (info.on ? info.ron : info.roff);
+      item.ube = c.type === 'npn' ? baseU : -baseU;
+      item.ueb = c.type === 'pnp' ? baseU : -baseU;
+      item.uce = c.type === 'npn' ? ceU : -ceU;
+      item.uec = c.type === 'pnp' ? ceU : -ceU;
+      item.ib = ib;
+      item.ic = ic;
+      item.i = ic;
+      item.u = ceU;
+      item.p = Math.abs(baseU * ib) + Math.abs(ceU * ic);
+      item.on = !!info.on;
+      item.va = v('b');
+      item.vb = v('e');
+    } else if (c.type === 'mosfet') {
+      const ugs = v('g') - v('s');
+      const uds = v('d') - v('s');
+      item.ugs = ugs;
+      item.uds = uds;
+      item.ig = ugs / info.rgs;
+      item.id = uds / (info.on ? info.ron : info.roff);
+      item.u = uds;
+      item.i = item.id;
+      item.p = Math.abs(ugs * item.ig) + Math.abs(uds * item.id);
+      item.on = !!info.on;
+      item.va = v('g');
+      item.vb = v('s');
+    } else if (c.type === 'scr') {
+      const uak = v('a') - v('k');
+      const ugk = v('g') - v('k');
+      item.uak = uak;
+      item.ugk = ugk;
+      item.ig = ugk / info.rgk;
+      item.ia = uak / (info.on ? info.ron : info.roff);
+      item.u = uak;
+      item.i = item.ia;
+      item.p = Math.abs(uak * item.ia) + Math.abs(ugk * item.ig);
+      item.on = !!info.on;
+      item.va = v('a');
+      item.vb = v('k');
     } else {
-      item.va = v(info.na);
-      item.vb = v(info.nb);
+      item.va = v('a');
+      item.vb = v('b');
       item.u = item.va - item.vb;
-      item.i = info.resistance ? item.u / info.resistance : 0;
+      const resistance = info.resistance;
+      item.i = resistance ? item.u / resistance : 0;
       item.p = item.u * item.i;
     }
     byId[c.id] = item;
   }
 
-  return { byId, voltages, ground };
+  return { byId, voltages, ground, states };
 }
 
-function attachDerived(components, solved, relayStates) {
+function attachDerived(components, solved, states) {
   const byId = solved.byId;
   for (const c of components) {
     const d = byId[c.id];
     if (!d) continue;
+    if (STATEFUL.has(c.type)) {
+      c._switchState = !!states[c.id];
+      if (c.type === 'relay') c._relayState = !!states[c.id];
+    }
     if (c.type === 'bulb') {
       const ratedP = Math.max((Number(c.props.ratedV) || 2.5) * (Number(c.props.ratedA) || 0.3), 0.05);
       d.brightness = Math.max(0, Math.min(2.2, Math.abs(d.p) / ratedP));
       d.overload = Math.abs(d.u) > (Number(c.props.ratedV) || 2.5) * 1.18;
+    } else if (c.type === 'led') {
+      d.brightness = Math.max(0, Math.min(2.2, Math.abs(d.i) / 0.02));
+      d.overload = Math.abs(d.i) > 0.04;
+      d.color = c.props.color || '#ff5b4d';
+    } else if (c.type === 'diode') {
+      d.overload = Math.abs(d.i) > 0.8;
     } else if (c.type === 'rheostat') {
       d.overload = Math.abs(d.i) > (Number(c.props.maxA) || 2);
       d.resistance = Math.abs(d.i) > 1e-7 ? Math.abs(d.u / d.i) : Number(c.props.value) || 0;
+    } else if (c.type === 'resistor') {
+      d.overload = Math.abs(d.p) > 2;
+    } else if (c.type === 'motor') {
+      d.spinning = Math.abs(d.i) > 0.02;
+      d.overload = Math.abs(d.u) > (Number(c.props.ratedV) || 6) * 1.25;
+      d.rpm = d.spinning ? Math.min(3000, Math.abs(d.i) * 9000) : 0;
     } else if (c.type === 'ammeter' || c.type === 'voltmeter') {
       const reading = c.type === 'ammeter' ? Math.abs(d.i) : Math.abs(d.u);
       d.reading = reading;
@@ -302,7 +476,7 @@ function attachDerived(components, solved, relayStates) {
       d.inRange = reading <= d.range * 1.001;
       d.overRange = reading > d.range;
     } else if (c.type === 'relay') {
-      d.engaged = !!relayStates[c.id];
+      d.engaged = !!states[c.id];
       d.coilI = Math.abs(d.i);
       d.overload = d.coilI > 0.12;
     } else if (c.type === 'bell') {
@@ -310,16 +484,19 @@ function attachDerived(components, solved, relayStates) {
       d.overload = Math.abs(d.u) > (Number(c.props.ratedV) || 3) * 1.4;
     } else if (c.type === 'switch') {
       d.closed = !!c.props.closed;
+      d.switchType = c.props.switchType || 'spst';
+      d.position = c.props.position || 'no';
     } else if (c.type === 'battery') {
       d.overload = Math.abs(d.i) > 3.2;
     }
-    c._relayState = c.type === 'relay' ? !!relayStates[c.id] : c._relayState;
   }
 }
 
-function finalize(components, solved, relayStates) {
+function finalize(components, solved, states) {
   const batteries = components.filter((c) => c.type === 'battery');
-  const loads = components.filter((c) => ['bulb', 'rheostat', 'bell', 'relay'].includes(c.type));
+  const loads = components.filter((c) =>
+    ['bulb', 'rheostat', 'resistor', 'motor', 'bell', 'relay', 'diode', 'led', 'npn', 'pnp', 'mosfet', 'scr'].includes(c.type),
+  );
   let mainCurrent = 0;
   let sourceVoltage = 0;
   let sourcePower = 0;
@@ -338,7 +515,9 @@ function finalize(components, solved, relayStates) {
   const loadPower = loads.reduce((sum, c) => sum + Math.abs((solved.byId[c.id] || {}).p || 0), 0);
   return {
     ...solved,
-    relayStates,
+    relayStates: Object.fromEntries(
+      components.filter((c) => c.type === 'relay').map((c) => [c.id, !!states[c.id]]),
+    ),
     active,
     shortCircuit,
     mainCurrent: Math.abs(mainCurrent),

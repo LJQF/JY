@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { TYPES, componentBounds, terminalLocal } from './components.js';
+import { TYPES, componentBounds, getTerminals, terminalLocal } from './components.js';
 
 const S = 0.012;
 const WORLD_W = 12;
@@ -408,7 +408,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -554,6 +554,21 @@ export class Lab3D {
         return this.makeRelay(comp);
       case 'bell':
         return this.makeBell(comp);
+      case 'resistor':
+        return this.makeResistor(comp);
+      case 'motor':
+        return this.makeMotor(comp);
+      case 'diode':
+        return this.makeDiode(comp);
+      case 'led':
+        return this.makeLed(comp);
+      case 'npn':
+      case 'pnp':
+        return this.makeBjt(comp);
+      case 'mosfet':
+        return this.makeMosfet(comp);
+      case 'scr':
+        return this.makeScr(comp);
       default:
         return { group: new THREE.Group(), update: () => {} };
     }
@@ -630,8 +645,11 @@ export class Lab3D {
 
   makeSwitch(comp) {
     const g = new THREE.Group();
+    const spdt = comp.props.switchType === 'spdt';
+    const terms = getTerminals(comp);
+    const a = terms.find((t) => t.id === 'a');
     const base = new THREE.Mesh(
-      new RoundedBoxGeometry(1.16, 0.14, 0.58, 3, 0.05),
+      new RoundedBoxGeometry(spdt ? 1.96 : 1.68, 0.14, spdt ? 0.94 : 0.58, 3, 0.05),
       new THREE.MeshStandardMaterial({ color: 0x16242e, roughness: 0.46, metalness: 0.25 }),
     );
     base.position.y = 0.08;
@@ -639,34 +657,46 @@ export class Lab3D {
     base.receiveShadow = true;
     g.add(base);
 
-    for (const side of [-1, 1]) {
+    for (const t of terms) {
+      const x = t.x * S;
+      const z = t.y * S;
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.16, 18), this.mat('brass'));
-      post.position.set(side * 0.64, 0.13, 0);
+      post.position.set(x, 0.13, z);
       post.castShadow = true;
       g.add(post);
       const cap = new THREE.Mesh(
         new THREE.CylinderGeometry(0.075, 0.075, 0.045, 18),
         new THREE.MeshStandardMaterial({ color: 0x2a3740, metalness: 0.55, roughness: 0.32 }),
       );
-      cap.position.set(side * 0.64, 0.21, 0);
+      cap.position.set(x, 0.21, z);
       g.add(cap);
+      if (spdt) {
+        const lead = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.abs(x - (a ? a.x * S : 0)) * 0.55, 0.018, 0.024),
+          this.mat('steel'),
+        );
+        lead.position.set((x + (a ? a.x * S : 0)) / 2, 0.205, z);
+        g.add(lead);
+      }
     }
 
     const pivot = new THREE.Group();
-    pivot.position.set(-0.64, 0.24, 0);
+    const pivotX = a ? a.x * S : -0.744;
+    pivot.position.set(pivotX, 0.24, 0);
     g.add(pivot);
+    const leverLen = spdt ? 1.72 : 1.28;
     const lever = new THREE.Mesh(
-      new THREE.BoxGeometry(1.28, 0.045, 0.075),
+      new THREE.BoxGeometry(leverLen, 0.045, 0.075),
       new THREE.MeshStandardMaterial({ color: 0xd1d8d8, metalness: 0.85, roughness: 0.22 }),
     );
-    lever.position.x = 0.64;
+    lever.position.x = leverLen / 2;
     lever.castShadow = true;
     pivot.add(lever);
     const knob = new THREE.Mesh(
       new THREE.SphereGeometry(0.085, 20, 16),
       new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.62, roughness: 0.28 }),
     );
-    knob.position.set(1.15, 0.04, 0);
+    knob.position.set(leverLen * 0.9, 0.04, 0);
     knob.castShadow = true;
     pivot.add(knob);
     const pivotCap = new THREE.Mesh(
@@ -674,19 +704,32 @@ export class Lab3D {
       this.mat('darkMetal'),
     );
     pivotCap.rotation.z = Math.PI / 2;
-    pivotCap.position.set(-0.64, 0.24, 0);
+    pivotCap.position.set(pivotX, 0.24, 0);
     g.add(pivotCap);
-    pivot.rotation.z = comp.props.closed ? 0 : 0.55;
+
+    const snap = () => {
+      if (spdt) {
+        pivot.rotation.z = 0;
+        pivot.rotation.y = comp.props.position === 'nc' ? -0.215 : 0.215;
+      } else {
+        pivot.rotation.y = 0;
+        pivot.rotation.z = comp.props.closed ? 0 : 0.55;
+      }
+    };
+    snap();
 
     return {
       group: g,
       update: () => {
-        const target = comp.props.closed ? 0 : 0.55;
-        pivot.rotation.z += (target - pivot.rotation.z) * 0.22;
+        if (spdt) {
+          const target = comp.props.position === 'nc' ? -0.215 : 0.215;
+          pivot.rotation.y += (target - pivot.rotation.y) * 0.22;
+        } else {
+          const target = comp.props.closed ? 0 : 0.55;
+          pivot.rotation.z += (target - pivot.rotation.z) * 0.22;
+        }
       },
-      snap: () => {
-        pivot.rotation.z = comp.props.closed ? 0 : 0.55;
-      },
+      snap,
     };
   }
 
@@ -1027,13 +1070,14 @@ export class Lab3D {
   makeRelay(comp) {
     const g = new THREE.Group();
     const base = new THREE.Mesh(
-      new RoundedBoxGeometry(1.9, 0.18, 1.08, 3, 0.06),
+      new RoundedBoxGeometry(2.9, 0.18, 1.28, 3, 0.06),
       new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.45, metalness: 0.4 }),
     );
     base.position.y = 0.1;
     base.castShadow = true;
     base.receiveShadow = true;
     g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
 
     const coverMat = new THREE.MeshPhysicalMaterial({
       color: 0x7ad7ec,
@@ -1046,7 +1090,7 @@ export class Lab3D {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const cover = new THREE.Mesh(new RoundedBoxGeometry(1.76, 0.78, 0.92, 4, 0.08), coverMat);
+    const cover = new THREE.Mesh(new RoundedBoxGeometry(2.5, 0.82, 1.0, 4, 0.08), coverMat);
     cover.position.y = 0.57;
     g.add(cover);
     const edge = new THREE.LineSegments(
@@ -1057,76 +1101,354 @@ export class Lab3D {
     g.add(edge);
 
     const coilMat = new THREE.MeshStandardMaterial({ color: 0x9a5c35, metalness: 0.55, roughness: 0.4 });
-    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.72, 24), coilMat);
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.8, 24), coilMat);
     coil.rotation.z = Math.PI / 2;
-    coil.position.set(-0.25, 0.38, 0);
+    coil.position.set(-0.55, 0.4, 0);
     coil.castShadow = true;
     g.add(coil);
-    for (let i = 0; i < 13; i++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.163, 0.009, 5, 20), this.mat('copper'));
+    for (let i = 0; i < 15; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.173, 0.009, 5, 20), this.mat('copper'));
       ring.rotation.y = Math.PI / 2;
-      ring.position.set(-0.58 + i * 0.055, 0.38, 0);
+      ring.position.set(-0.93 + i * 0.055, 0.4, 0);
       g.add(ring);
     }
     const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.09, 0.92, 20),
+      new THREE.CylinderGeometry(0.095, 0.095, 1.02, 20),
       this.mat('darkMetal'),
     );
     core.rotation.z = Math.PI / 2;
-    core.position.set(-0.25, 0.38, 0);
+    core.position.set(-0.55, 0.4, 0);
     g.add(core);
 
     const armature = new THREE.Group();
-    armature.position.set(-0.55, 0.65, 0);
+    armature.position.set(-0.92, 0.66, 0);
     const bar = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 0.055, 0.16),
+      new THREE.BoxGeometry(1.78, 0.05, 0.13),
       new THREE.MeshStandardMaterial({ color: 0xc6ced0, metalness: 0.82, roughness: 0.24 }),
     );
-    bar.position.x = 0.5;
+    bar.position.x = 0.88;
     bar.castShadow = true;
     armature.add(bar);
     const spring = new THREE.Mesh(
       new THREE.TorusGeometry(0.1, 0.015, 6, 22, Math.PI * 1.5),
       this.mat('steel'),
     );
-    spring.position.set(0.93, 0.03, 0);
+    spring.position.set(1.12, -0.04, 0);
     armature.add(spring);
     g.add(armature);
 
     const contactMat = new THREE.MeshStandardMaterial({ color: 0xd8b364, metalness: 0.85, roughness: 0.25 });
-    for (const side of [-1, 1]) {
-      for (const z of [-0.32, 0.32]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.068, 0.16, 16), contactMat);
-        post.position.set(side * 0.9, 0.12, z);
-        post.castShadow = true;
-        g.add(post);
-      }
+    for (const z of [-0.456, 0]) {
+      const contact = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.06), contactMat);
+      contact.position.set(1.2, 0.61, z);
+      g.add(contact);
     }
     const led = new THREE.Mesh(
       new THREE.SphereGeometry(0.045, 14, 10),
       new THREE.MeshStandardMaterial({ color: 0x26343c, emissive: 0x000000, emissiveIntensity: 0 }),
     );
-    led.position.set(0.55, 0.89, 0.32);
+    led.position.set(0.57, 0.98, 0.34);
     g.add(led);
 
-    const labelTex = this.makeTextTexture('JQX · RELAY', '#cfe8ee', 'rgba(9,18,25,.72)', 512, 96);
+    const labelTex = this.makeTextTexture('JQX · SPDT', '#cfe8ee', 'rgba(9,18,25,.72)', 512, 96);
     labelTex.colorSpace = THREE.SRGBColorSpace;
     const label = new THREE.Mesh(
       new THREE.PlaneGeometry(0.9, 0.16),
       new THREE.MeshBasicMaterial({ map: labelTex, transparent: true }),
     );
-    label.position.set(0.35, 0.19, 0.56);
+    label.position.set(0.35, 0.19, 0.65);
     g.add(label);
 
+    armature.rotation.y = 0.075;
     return {
       group: g,
       update: (d) => {
-        const target = d?.engaged ? -0.06 : 0.09;
-        armature.rotation.z += (target - armature.rotation.z) * 0.2;
+        const target = d?.engaged ? 0.075 : -0.02;
+        armature.rotation.y += (target - armature.rotation.y) * 0.2;
         coilMat.emissive = new THREE.Color(0x3c1b0c).multiplyScalar(d?.engaged ? 1.1 : 0);
         led.material.emissive.set(d?.engaged ? 0x51f0c9 : 0x000000);
         led.material.emissiveIntensity = d?.engaged ? 3 : 0;
         led.material.color.set(d?.engaged ? 0x9af5d9 : 0x26343c);
+      },
+    };
+  }
+
+  makeResistor(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.34, 0.1, 0.52, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.06;
+    base.receiveShadow = true;
+    g.add(base);
+    for (const side of [-1, 1]) {
+      this.addPost(g, side * 0.672, 0);
+      const lead = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.28, 10),
+        this.mat('steel'),
+      );
+      lead.rotation.z = Math.PI / 2;
+      lead.position.set(side * 0.54, 0.31, 0);
+      g.add(lead);
+    }
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xc9a36a, roughness: 0.55, metalness: 0.08 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.78, 24), bodyMat);
+    body.rotation.z = Math.PI / 2;
+    body.position.set(0, 0.31, 0);
+    body.castShadow = true;
+    g.add(body);
+    const bandColors = [0x3c2a22, 0xd45b45, 0xd9b24b, 0x3b7f71];
+    bandColors.forEach((color, i) => {
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.153, 0.153, 0.055, 24),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.5 }),
+      );
+      band.rotation.z = Math.PI / 2;
+      band.position.set(-0.24 + i * 0.13, 0.31, 0);
+      g.add(band);
+    });
+    return {
+      group: g,
+      update: (d) => {
+        bodyMat.emissive.set(d?.overload ? 0x5a160c : 0x000000);
+        bodyMat.emissiveIntensity = d?.overload ? 0.8 : 0;
+      },
+    };
+  }
+
+  makeMotor(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.18, 0.12, 0.78, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.07;
+    g.add(base);
+    for (const side of [-1, 1]) this.addPost(g, side * 0.696, 0);
+    const housing = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.27, 0.27, 0.52, 28),
+      new THREE.MeshStandardMaterial({ color: 0x7f8e96, roughness: 0.3, metalness: 0.75 }),
+    );
+    housing.rotation.x = Math.PI / 2;
+    housing.position.set(0, 0.37, 0);
+    housing.castShadow = true;
+    g.add(housing);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 0.06, 24),
+      new THREE.MeshStandardMaterial({ color: 0x27343b, roughness: 0.4, metalness: 0.6 }),
+    );
+    cap.rotation.x = Math.PI / 2;
+    cap.position.set(0, 0.37, 0.29);
+    g.add(cap);
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 0.37, 0.34);
+    for (let i = 0; i < 5; i++) {
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.36, 0.025),
+        new THREE.MeshStandardMaterial({ color: 0x5ad1ff, roughness: 0.3, metalness: 0.45 }),
+      );
+      blade.position.y = 0.16;
+      blade.rotation.z = (i / 5) * Math.PI * 2;
+      rotor.add(blade);
+    }
+    g.add(rotor);
+    return {
+      group: g,
+      update: (d) => {
+        if (d?.spinning) rotor.rotation.z += 0.14 + Math.min(0.35, (d.rpm || 0) / 9000);
+      },
+    };
+  }
+
+  makeDiode(comp) {
+    const g = new THREE.Group();
+    for (const side of [-1, 1]) {
+      this.addPost(g, side * 0.6, 0);
+      const lead = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.22, 10),
+        this.mat('steel'),
+      );
+      lead.rotation.z = Math.PI / 2;
+      lead.position.set(side * 0.49, 0.28, 0);
+      g.add(lead);
+    }
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1b242b, roughness: 0.32, metalness: 0.3 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.48, 24), bodyMat);
+    body.rotation.z = Math.PI / 2;
+    body.position.set(0, 0.28, 0);
+    body.castShadow = true;
+    g.add(body);
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.135, 0.135, 0.09, 24),
+      new THREE.MeshStandardMaterial({ color: 0xc7d1d2, roughness: 0.25, metalness: 0.7 }),
+    );
+    band.rotation.z = Math.PI / 2;
+    band.position.set(0.16, 0.28, 0);
+    g.add(band);
+    return {
+      group: g,
+      update: (d) => {
+        bodyMat.emissive.set(d?.on ? 0x17364a : 0x000000);
+        bodyMat.emissiveIntensity = d?.on ? 0.65 : 0;
+      },
+    };
+  }
+
+  makeLed(comp) {
+    const g = new THREE.Group();
+    const color = new THREE.Color(comp.props.color || '#ff5b4d');
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.16, 0.1, 0.6, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.06;
+    g.add(base);
+    for (const side of [-1, 1]) this.addPost(g, side * 0.648, 0);
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.09, 0.22, 18),
+      this.mat('steel'),
+    );
+    stem.position.set(0, 0.2, 0);
+    g.add(stem);
+    const domeMat = new THREE.MeshPhysicalMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0,
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.05,
+      metalness: 0,
+      transmission: 0.3,
+      thickness: 0.2,
+      depthWrite: false,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 28, 20), domeMat);
+    dome.position.set(0, 0.4, 0);
+    dome.scale.y = 1.16;
+    g.add(dome);
+    const light = new THREE.PointLight(color, 0, 1.2);
+    light.position.set(0, 0.45, 0);
+    g.add(light);
+    return {
+      group: g,
+      update: (d) => {
+        const bright = Math.max(0, Math.min(1.6, (d?.brightness || 0) / 1.2));
+        domeMat.emissiveIntensity = bright * 2.4;
+        domeMat.opacity = 0.5 + bright * 0.3;
+        light.intensity = bright * 0.9;
+      },
+    };
+  }
+
+  makeBjt(comp) {
+    const g = new THREE.Group();
+    const isPnp = comp.type === 'pnp';
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.62, 0.1, 1.34, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.06;
+    g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1c2429, roughness: 0.42, metalness: 0.18 });
+    const body = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.54, 0.46, 5, 0.08), bodyMat);
+    body.position.set(0.08, 0.38, 0);
+    body.castShadow = true;
+    g.add(body);
+    const face = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.2, 0.018),
+      new THREE.MeshStandardMaterial({ color: 0x3a484d, roughness: 0.6 }),
+    );
+    face.position.set(0.08, 0.42, 0.24);
+    g.add(face);
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0x26343c, emissive: 0x000000, emissiveIntensity: 0 }),
+    );
+    marker.position.set(0.08, 0.66, 0);
+    g.add(marker);
+    return {
+      group: g,
+      update: (d) => {
+        marker.material.emissive.set(d?.on ? 0x4fd6ff : 0x000000);
+        marker.material.emissiveIntensity = d?.on ? 2.4 : 0;
+        marker.material.color.set(d?.on ? 0xa9eaff : 0x26343c);
+        bodyMat.emissive.set(d?.on ? 0x0d2b38 : 0x000000);
+        bodyMat.emissiveIntensity = d?.on ? 0.4 : 0;
+        bodyMat.color.set(isPnp ? 0x2a2220 : 0x1c2429);
+      },
+    };
+  }
+
+  makeMosfet(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.62, 0.1, 1.34, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.06;
+    g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
+    const tab = new THREE.Mesh(
+      new THREE.BoxGeometry(0.58, 0.5, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0xaebfc4, roughness: 0.3, metalness: 0.8 }),
+    );
+    tab.position.set(0.08, 0.42, -0.18);
+    g.add(tab);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1b2429, roughness: 0.4, metalness: 0.2 });
+    const body = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.46, 0.3, 4, 0.05), bodyMat);
+    body.position.set(0.08, 0.36, 0.02);
+    body.castShadow = true;
+    g.add(body);
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.04, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0x26343c, emissive: 0x000000, emissiveIntensity: 0 }),
+    );
+    marker.position.set(0.08, 0.61, 0);
+    g.add(marker);
+    return {
+      group: g,
+      update: (d) => {
+        marker.material.emissive.set(d?.on ? 0x52e7b2 : 0x000000);
+        marker.material.emissiveIntensity = d?.on ? 2.4 : 0;
+        marker.material.color.set(d?.on ? 0xa8f5d6 : 0x26343c);
+      },
+    };
+  }
+
+  makeScr(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.62, 0.1, 1.34, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15232d, roughness: 0.48, metalness: 0.28 }),
+    );
+    base.position.y = 0.06;
+    g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x26222f, roughness: 0.4, metalness: 0.25 });
+    const body = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.46, 0.32, 4, 0.05), bodyMat);
+    body.position.set(0.08, 0.36, 0);
+    body.castShadow = true;
+    g.add(body);
+    const tab = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 0.48, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0xaebfc4, roughness: 0.3, metalness: 0.8 }),
+    );
+    tab.position.set(0.08, 0.4, -0.2);
+    g.add(tab);
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.04, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0x26343c, emissive: 0x000000, emissiveIntensity: 0 }),
+    );
+    marker.position.set(0.08, 0.62, 0);
+    g.add(marker);
+    return {
+      group: g,
+      update: (d) => {
+        marker.material.emissive.set(d?.on ? 0xc79cff : 0x000000);
+        marker.material.emissiveIntensity = d?.on ? 2.4 : 0;
+        marker.material.color.set(d?.on ? 0xe6d4ff : 0x26343c);
       },
     };
   }
@@ -1517,6 +1839,20 @@ export class Lab3D {
 
   toZ(y) {
     return (y / 620 - 0.5) * WORLD_H;
+  }
+
+  addPost(g, x, z, material = 'brass') {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.16, 16), this.mat(material));
+    post.position.set(x, 0.12, z);
+    post.castShadow = true;
+    g.add(post);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.04, 16),
+      new THREE.MeshStandardMaterial({ color: 0x2a3740, metalness: 0.55, roughness: 0.32 }),
+    );
+    cap.position.set(x, 0.205, z);
+    g.add(cap);
+    return post;
   }
 
   mat(name) {

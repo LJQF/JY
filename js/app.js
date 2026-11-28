@@ -3,6 +3,7 @@
 import {
   BOARD,
   TYPES,
+  TYPE_GROUPS,
   TYPE_ORDER,
   componentBounds,
   cloneExample,
@@ -44,6 +45,7 @@ let audioCtx = null;
 let lastDing = 0;
 let relayWasEngaged = false;
 let threeInitFailed = false;
+let defaultSwitchType = 'spst';
 
 /* ------------------------------------------------------------------ */
 /* boot                                                                */
@@ -63,7 +65,8 @@ function init() {
     },
     onCommit: (reason) => commit(reason),
     onLiveChange: () => simulateNow(),
-    onAddComponent: (type, x, y) => addComponent(type, x, y),
+    onAddComponent: (type, x, y) =>
+      addComponent(type, x, y, type === 'switch' ? { switchType: defaultSwitchType } : {}),
     onDeleteComponent: (id) => deleteComponent(id),
     onDeleteWire: (id) => deleteWire(id),
     onToast: (message) => showToast(message),
@@ -83,6 +86,7 @@ function init() {
   simulateNow(true);
   renderInspector();
   setView('2d', { silent: true });
+  syncFullscreenUi();
   setupAudioUnlock();
   setInterval(() => {
     if (!soundEnabled || !sim) return;
@@ -222,24 +226,55 @@ function commit(reason = 'change') {
 
 function buildPalette() {
   const root = $('#paletteGrid');
-  root.innerHTML = TYPE_ORDER.map((type, index) => {
+  const card = (type) => {
     const def = TYPES[type];
     return `<button class="palette-card" type="button" draggable="true" data-type="${type}" data-color="${def.accent}" title="添加${def.label}" style="--item-color:${def.accent}">
       <span class="palette-icon">${iconSvg(type)}</span>
       <span>${def.label}</span>
       <small>${def.en}</small>
     </button>`;
+  };
+
+  root.innerHTML = TYPE_GROUPS.map((group) => {
+    const cards = group.types.filter((type) => TYPES[type]).map(card).join('');
+    const switchOption =
+      group.id === 'control'
+        ? `<label class="palette-switch-model">
+            <span>开关型号</span>
+            <select id="paletteSwitchType">
+              <option value="spst">单刀单掷 SPST</option>
+              <option value="spdt">单刀双掷 SPDT</option>
+            </select>
+          </label>`
+        : '';
+    return `<section class="palette-group" data-group="${group.id}">
+      <div class="palette-group-head"><span>${group.label}</span><small>${group.types.length}</small></div>
+      ${switchOption}
+      <div class="palette-grid">${cards}</div>
+    </section>`;
   }).join('');
 
-  for (const card of $$('.palette-card', root)) {
-    card.addEventListener('click', () => {
-      const type = card.dataset.type;
+  const count = $('.count-badge');
+  if (count) count.textContent = String(TYPE_ORDER.length).padStart(2, '0');
+
+  for (const el of $$('.palette-card', root)) {
+    el.addEventListener('click', () => {
+      const type = el.dataset.type;
       const spot = diagram.findFreeSpot(type);
-      addComponent(type, spot.x, spot.y);
+      addComponent(type, spot.x, spot.y, type === 'switch' ? { switchType: defaultSwitchType } : {});
     });
-    card.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/x-component', card.dataset.type);
+    el.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/x-component', el.dataset.type);
       e.dataTransfer.effectAllowed = 'copy';
+    });
+  }
+
+  const switchSelect = $('#paletteSwitchType');
+  if (switchSelect) {
+    switchSelect.value = defaultSwitchType;
+    switchSelect.addEventListener('change', () => {
+      defaultSwitchType = switchSelect.value === 'spdt' ? 'spdt' : 'spst';
+      showToast(`新建开关：${defaultSwitchType === 'spdt' ? '单刀双掷' : '单刀单掷'}`);
     });
   }
 }
@@ -366,7 +401,9 @@ function detailText(s) {
   if (!s.hasBattery) return '请先放入电池电源';
   if (s.shortCircuit) return '电流异常，请检查是否短路';
   if (s.status.key === 'open') {
-    const openSwitch = state.components.find((c) => c.type === 'switch' && !c.props.closed);
+    const openSwitch = state.components.find(
+      (c) => c.type === 'switch' && c.props.switchType !== 'spdt' && !c.props.closed,
+    );
     return openSwitch ? '开关处于断开状态' : '导线尚未形成闭合回路';
   }
   const p = s.loadPower > 0.005 ? ` · 负载功率 ${formatNumber(s.loadPower, 2)} W` : '';
@@ -491,11 +528,30 @@ function controlsFor(comp) {
         </div>
       </div>`;
     }
-    case 'switch':
+    case 'switch': {
+      const spdt = comp.props.switchType === 'spdt';
       return `<div class="control-block">
-        <div class="toggle-row"><span>开关通断</span><button type="button" class="toggle ${comp.props.closed ? 'is-on' : ''}" data-toggle="closed" aria-label="切换开关"></button></div>
-        <div class="inline-note" style="margin-top:9px">闭合时等效电阻约 1.5 mΩ；断开时回路中断。</div>
+        <div class="control-label"><span>开关型号</span><b>${spdt ? '单刀双掷' : '单刀单掷'}</b></div>
+        <div class="segmented" data-switch-type>
+          <button type="button" class="${spdt ? '' : 'is-active'}" data-value="spst">单刀单掷 SPST</button>
+          <button type="button" class="${spdt ? 'is-active' : ''}" data-value="spdt">单刀双掷 SPDT</button>
+        </div>
+        ${
+          spdt
+            ? `<div class="control-label" style="margin-top:12px"><span>接通触点</span><b>COM → ${comp.props.position === 'nc' ? 'NC' : 'NO'}</b></div>
+               <div class="segmented" data-switch-position>
+                 <button type="button" class="${comp.props.position === 'nc' ? '' : 'is-active'}" data-value="no">NO 常开</button>
+                 <button type="button" class="${comp.props.position === 'nc' ? 'is-active' : ''}" data-value="nc">NC 常闭</button>
+               </div>`
+            : `<div class="toggle-row" style="margin-top:10px"><span>开关通断</span><button type="button" class="toggle ${comp.props.closed ? 'is-on' : ''}" data-toggle="closed" aria-label="切换开关"></button></div>`
+        }
+        <div class="inline-note" style="margin-top:9px">${
+          spdt
+            ? '公共端 COM 在 NO / NC 两个触点之间切换；另一路保持断开。'
+            : '闭合时等效电阻约 1.5 mΩ；断开时回路中断。'
+        }</div>
       </div>`;
+    }
     case 'bulb':
       return `<div class="control-block">
         <div class="control-label"><span>发光强度</span><b id="insBrightLabel">—</b></div>
@@ -538,14 +594,68 @@ function controlsFor(comp) {
         <div class="inline-note">电压表应并联在被测元件两端，内阻按 1 MΩ 处理。</div>
       </div>`;
     }
+    case 'resistor': {
+      const r = Number(comp.props.resistance) || 10;
+      return `<div class="control-block">
+        <div class="control-label"><span>定值电阻</span><b id="insPropLabel">${formatNumber(r, 0)} Ω</b></div>
+        <div class="range-wrap">
+          <input type="range" data-prop="resistance" min="1" max="100" step="1" value="${r}" aria-label="定值电阻" style="--fill:${pct(r, 1, 100)}%" />
+          <div class="range-scale"><span>1 Ω</span><span>100 Ω</span></div>
+        </div>
+        <div class="segmented" data-quick="resistance">
+          ${[5, 10, 22, 47, 100].map((x) => `<button type="button" class="${x === r ? 'is-active' : ''}" data-value="${x}">${x}Ω</button>`).join('')}
+        </div>
+      </div>`;
+    }
+    case 'motor':
+      return `<div class="control-block">
+        <div class="control-label"><span>直流电机</span><b id="motorRpm">—</b></div>
+        <div class="inline-note">额定电压约 ${formatNumber(comp.props.ratedV, 1)} V，线圈电阻按 ${formatNumber(comp.props.resistance, 0)} Ω 处理。通电后转子旋转。</div>
+      </div>`;
+    case 'led': {
+      const colors = ['#ff5b4d', '#ffd166', '#65e37a', '#57c7ff', '#b78cff', '#f4f1e7'];
+      return `<div class="control-block">
+        <div class="control-label"><span>LED 颜色</span><b>${comp.props.color || '#ff5b4d'}</b></div>
+        <div class="color-swatches">
+          ${colors
+            .map(
+              (color) =>
+                `<button type="button" class="color-swatch ${color === comp.props.color ? 'is-active' : ''}" data-led-color="${color}" style="--swatch:${color}" aria-label="LED 颜色 ${color}"></button>`,
+            )
+            .join('')}
+        </div>
+        <div class="inline-note">正向导通阈值约 ${formatNumber(comp.props.vf, 1)} V；建议串联限流电阻。</div>
+      </div>`;
+    }
+    case 'npn':
+    case 'pnp':
+      return `<div class="control-block">
+        <div class="control-label"><span>${comp.type === 'npn' ? 'NPN' : 'PNP'} 简化模型</span><b id="semiState">—</b></div>
+        <div class="inline-note">B-E 视为 10 kΩ 基极电阻；当 B-E 电压超过约 0.68 V 时，C-E 近似导通。用于理解开关/放大概念，不作为精确器件模型。</div>
+      </div>`;
+    case 'mosfet':
+      return `<div class="control-block">
+        <div class="control-label"><span>N 沟道 MOSFET</span><b id="semiState">—</b></div>
+        <div class="inline-note">栅极输入阻抗约 1 MΩ；当 V<sub>GS</sub> 超过约 2.1 V 时，D-S 近似导通。</div>
+      </div>`;
+    case 'scr':
+      return `<div class="control-block">
+        <div class="control-label"><span>可控硅</span><b id="semiState">—</b></div>
+        <div class="inline-note">门极触发后阳极-阴极保持导通，直到电流低于保持电流。用于了解晶闸管的自锁特性。</div>
+      </div>`;
+    case 'diode':
+      return `<div class="control-block">
+        <div class="control-label"><span>二极管</span><b id="semiState">—</b></div>
+        <div class="inline-note">阳极 A 电位高于阴极 K 时导通，反向截止；正向阈值按 ${formatNumber(comp.props.vf, 2)} V 处理。</div>
+      </div>`;
     case 'relay':
       return `<div class="control-block">
-        <div class="control-label"><span>触点组</span><b>常开 · K</b></div>
+        <div class="control-label"><span>触点组</span><b>SPDT · COM / NO / NC</b></div>
         <div class="readout-grid" style="margin-top:8px">
           <div class="readout-cell"><span>线圈电阻</span><strong>${formatNumber(comp.props.coilR, 0)} <em>Ω</em></strong></div>
           <div class="readout-cell"><span>吸合电流</span><strong>${formatNumber(comp.props.pullIn * 1000, 0)} <em>mA</em></strong></div>
         </div>
-        <div class="inline-note">线圈通电产生磁场，吸合衔铁使常开触点闭合，从而控制另一条工作回路。</div>
+        <div class="inline-note">线圈通电吸合时 COM→NO 接通；释放时 COM→NC 接通，可同时控制两条互斥回路。</div>
       </div>`;
     case 'bell':
       return `<div class="control-block">
@@ -577,12 +687,20 @@ function badgesFor(comp) {
     comp.type === 'battery'
       ? '<span class="state-pill off"><i></i>内阻 0.3 Ω</span>'
       : comp.type === 'relay'
-        ? '<span class="state-pill" data-live="relay"><i></i><span>触点断开</span></span>'
+        ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
           ? '<span class="state-pill" data-live="bell"><i></i><span>待机</span></span>'
           : comp.type === 'switch'
-            ? `<span class="state-pill ${comp.props.closed ? '' : 'off'}" data-live="switch"><i></i><span>${comp.props.closed ? '闭合' : '断开'}</span></span>`
-            : '',
+            ? `<span class="state-pill ${comp.props.switchType === 'spdt' || comp.props.closed ? '' : 'off'}" data-live="switch"><i></i><span>${
+                comp.props.switchType === 'spdt'
+                  ? `COM→${comp.props.position === 'nc' ? 'NC' : 'NO'}`
+                  : comp.props.closed
+                    ? '闭合'
+                    : '断开'
+              }</span></span>`
+            : ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr', 'motor'].includes(comp.type)
+              ? '<span class="state-pill" data-live="semi"><i></i><span>截止</span></span>'
+              : '',
   ];
   return `<div class="badge-row">${base.join('')}</div>`;
 }
@@ -596,7 +714,11 @@ function bindInspector(comp) {
       comp.props[prop] = Number(range.value);
       range.style.setProperty('--fill', `${pct(Number(range.value), Number(range.min), Number(range.max))}%`);
       const label = $('#insPropLabel', body);
-      if (label) label.textContent = `${formatNumber(Number(range.value), prop === 'value' ? 0 : 1)} ${prop === 'value' ? 'Ω' : 'V'}`;
+      if (label) {
+        const unit = prop === 'value' || prop === 'resistance' ? 'Ω' : 'V';
+        const digits = prop === 'voltage' ? 1 : 0;
+        label.textContent = `${formatNumber(Number(range.value), digits)} ${unit}`;
+      }
       const quick = $(`[data-quick="${prop}"]`, body);
       if (quick) {
         for (const btn of $$('button', quick)) {
@@ -625,6 +747,42 @@ function bindInspector(comp) {
       const prop = group.dataset.range;
       comp.props[prop] = Number(btn.dataset.value);
       commit('range');
+    });
+  }
+
+  for (const btn of $$('[data-switch-type] button', body)) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.value === 'spdt' ? 'spdt' : 'spst';
+      if (next === comp.props.switchType) return;
+      comp.props.switchType = next;
+      if (next === 'spdt') {
+        comp.props.position = comp.props.position === 'nc' ? 'nc' : 'no';
+      } else {
+        state.wires = state.wires.filter(
+          (w) =>
+            !(w.a.c === comp.id && w.a.t === 'nc') &&
+            !(w.b.c === comp.id && w.b.t === 'nc'),
+        );
+      }
+      commit('switch-type');
+      renderInspector();
+      showToast(next === 'spdt' ? '已切换为单刀双掷开关' : '已切换为单刀单掷开关');
+    });
+  }
+
+  for (const btn of $$('[data-switch-position] button', body)) {
+    btn.addEventListener('click', () => {
+      comp.props.position = btn.dataset.value === 'nc' ? 'nc' : 'no';
+      commit('switch-position');
+      renderInspector();
+    });
+  }
+
+  for (const btn of $$('[data-led-color]', body)) {
+    btn.addEventListener('click', () => {
+      comp.props.color = btn.dataset.ledColor;
+      commit('led-color');
+      renderInspector();
     });
   }
 
@@ -676,17 +834,29 @@ function updateInspectorLive() {
         ? comp.props.value
         : comp.type === 'bulb'
           ? comp.props.resistance
-          : comp.type === 'switch'
-            ? comp.props.closed
-              ? 0.0015
-              : Infinity
-            : comp.type === 'ammeter'
-              ? 0.01
-              : comp.type === 'voltmeter'
-                ? 1e6
-                : comp.type === 'relay'
-                  ? comp.props.coilR
-                  : comp.props.resistance;
+          : comp.type === 'resistor' || comp.type === 'motor'
+            ? comp.props.resistance
+            : comp.type === 'diode' || comp.type === 'led'
+              ? d.on
+                ? comp.props.ron
+                : comp.props.roff
+              : comp.type === 'npn' || comp.type === 'pnp' || comp.type === 'mosfet' || comp.type === 'scr'
+                ? Math.abs(d.i) > 1e-8
+                  ? Math.abs(d.u / d.i)
+                  : Infinity
+                : comp.type === 'switch'
+                  ? comp.props.switchType === 'spdt' || comp.props.closed
+                    ? d.i
+                      ? Math.abs(d.u / d.i)
+                      : 0.0015
+                    : Infinity
+                  : comp.type === 'ammeter'
+                    ? 0.01
+                    : comp.type === 'voltmeter'
+                      ? 1e6
+                      : comp.type === 'relay'
+                        ? comp.props.coilR
+                        : comp.props.resistance;
   set('insR', formatResistance(resistance));
   set('insP', formatNumber(Math.abs(d.p || 0), 3));
 
@@ -707,7 +877,7 @@ function updateInspectorLive() {
     if (pill) {
       pill.classList.toggle('off', !d.engaged);
       const span = $('span', pill);
-      if (span) span.textContent = d.engaged ? '触点闭合' : '触点断开';
+      if (span) span.textContent = d.engaged ? 'COM→NO' : 'COM→NC';
     }
   }
   if (comp.type === 'bell') {
@@ -719,17 +889,40 @@ function updateInspectorLive() {
     }
   }
   if (comp.type === 'switch') {
+    const spdt = comp.props.switchType === 'spdt';
+    const closed = spdt ? true : !!comp.props.closed;
     const pill = $('[data-live="switch"]', body);
     if (pill) {
-      pill.classList.toggle('off', !comp.props.closed);
+      pill.classList.toggle('off', !closed);
       const span = $('span', pill);
-      if (span) span.textContent = comp.props.closed ? '闭合' : '断开';
+      if (span) span.textContent = spdt ? `COM → ${comp.props.position === 'nc' ? 'NC' : 'NO'}` : comp.props.closed ? '闭合' : '断开';
     }
     const toggle = $('[data-toggle="closed"]', body);
     if (toggle) toggle.classList.toggle('is-on', !!comp.props.closed);
   }
-  if (comp.type === 'bulb' && d.overload) {
-    // 亮度超过额定值时在提示中显示警告
+  const semiState = $('#semiState', body);
+  if (semiState) {
+    if (comp.type === 'diode' || comp.type === 'led') semiState.textContent = d.on ? '正向导通' : '截止';
+    else if (comp.type === 'scr') semiState.textContent = d.on ? '已触发 · 保持导通' : '关断';
+    else semiState.textContent = d.on ? '导通' : '截止';
+  }
+  const motorRpm = $('#motorRpm', body);
+  if (motorRpm) motorRpm.textContent = d.spinning ? `${Math.round(d.rpm || 0)} rpm` : '停转';
+  const semiPill = $('[data-live="semi"]', body);
+  if (semiPill) {
+    let label = '截止';
+    let on = !!d.on;
+    if (comp.type === 'motor') {
+      on = !!d.spinning;
+      label = d.spinning ? '旋转中' : '停转';
+    } else if (comp.type === 'scr') {
+      label = d.on ? '保持导通' : '关断';
+    } else if (comp.type === 'led' || comp.type === 'diode') {
+      label = d.on ? '导通' : '截止';
+    }
+    semiPill.classList.toggle('off', !on);
+    const span = $('span', semiPill);
+    if (span) span.textContent = label;
   }
 }
 
@@ -748,8 +941,8 @@ function noteFor(comp, d) {
   if (comp.type === 'relay') {
     return {
       text: d.engaged
-        ? `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，已吸合；触点通过 ${formatNumber(Math.abs(d.contactI || 0), 3)} A。`
-        : `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，尚未达到吸合阈值。`,
+        ? `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，已吸合：COM→NO 接通，触点电流 ${formatNumber(Math.abs(d.contactI || 0), 3)} A。`
+        : `线圈电流 ${formatNumber(Math.abs(d.i) * 1000, 0)} mA，尚未吸合：COM→NC 接通。`,
       danger: !!d.overload,
     };
   }
@@ -765,7 +958,56 @@ function noteFor(comp, d) {
     return { text: d.overRange ? `读数 ${formatNumber(d.reading, 2)} V 超过当前量程，请换用更大量程。` : `当前读数 ${formatNumber(d.reading, 3)} V，电压表并联接入。`, danger: !!d.overRange };
   }
   if (comp.type === 'switch') {
+    if (comp.props.switchType === 'spdt') {
+      return {
+        text: `单刀双掷开关：公共端 COM 当前接通 ${comp.props.position === 'nc' ? 'NC 常闭' : 'NO 常开'} 触点。`,
+        danger: false,
+      };
+    }
     return { text: comp.props.closed ? '开关闭合，回路导通。' : '开关断开，回路中没有持续电流。', danger: false };
+  }
+  if (comp.type === 'resistor') {
+    return {
+      text: `定值电阻 ${formatNumber(comp.props.resistance, 0)} Ω，实际功率 ${formatNumber(Math.abs(d.p), 2)} W。${d.overload ? '超过 2 W 教学额定值。' : ''}`,
+      danger: !!d.overload,
+    };
+  }
+  if (comp.type === 'motor') {
+    return {
+      text: d.spinning ? `电机旋转，电流 ${formatNumber(Math.abs(d.i), 3)} A，估算转速 ${Math.round(d.rpm || 0)} rpm。` : '电机两端没有足够电压，转子停转。',
+      danger: !!d.overload,
+    };
+  }
+  if (comp.type === 'diode') {
+    return { text: d.on ? `二极管正向导通，压降约 ${formatNumber(Math.abs(d.u), 2)} V。` : '二极管反向截止，回路中几乎没有电流。', danger: !!d.overload };
+  }
+  if (comp.type === 'led') {
+    return {
+      text: d.on
+        ? `LED 正向发光，电流约 ${formatNumber(Math.abs(d.i) * 1000, 1)} mA。${Math.abs(d.i) > 0.04 ? '电流过大，请串联限流电阻。' : ''}`
+        : 'LED 未正向导通，不发光。',
+      danger: !!d.overload,
+    };
+  }
+  if (comp.type === 'npn' || comp.type === 'pnp') {
+    return {
+      text: d.on
+        ? `B-E 导通，C-E 近似闭合；基极电流约 ${formatNumber(Math.abs(d.ib) * 1000, 2)} mA，集电极电流约 ${formatNumber(Math.abs(d.ic) * 1000, 1)} mA。`
+        : `B-E 电压不足以开启三极管；当前 V_BE 约 ${formatNumber(Math.abs(d.ube || d.ueb || 0), 2)} V。`,
+      danger: false,
+    };
+  }
+  if (comp.type === 'mosfet') {
+    return {
+      text: d.on ? `V_GS 约 ${formatNumber(d.ugs, 2)} V，D-S 导通。` : `V_GS 约 ${formatNumber(d.ugs || 0, 2)} V，未达到开启阈值。`,
+      danger: false,
+    };
+  }
+  if (comp.type === 'scr') {
+    return {
+      text: d.on ? '可控硅已触发并自锁导通；只有阳极电流降到保持电流以下才会关断。' : `门极电压 ${formatNumber(d.ugk || 0, 2)} V，尚未触发。`,
+      danger: false,
+    };
   }
   return { text: '', danger: false };
 }
@@ -913,9 +1155,15 @@ function handle3DComponentClick(id) {
   diagram.render();
   renderInspector();
   if (comp.type === 'switch') {
-    comp.props.closed = !comp.props.closed;
-    commit('toggle-switch');
-    showToast(comp.props.closed ? '开关已闭合' : '开关已断开');
+    if (comp.props.switchType === 'spdt') {
+      comp.props.position = comp.props.position === 'nc' ? 'no' : 'nc';
+      commit('toggle-switch');
+      showToast(`开关切换到 ${comp.props.position === 'nc' ? 'NC 常闭' : 'NO 常开'} 触点`);
+    } else {
+      comp.props.closed = !comp.props.closed;
+      commit('toggle-switch');
+      showToast(comp.props.closed ? '开关已闭合' : '开关已断开');
+    }
   } else {
     lab3d?.setSelected(state.selected);
     simulateNow();
@@ -1084,6 +1332,9 @@ function bindChrome() {
   });
   $('#plotterBtn').addEventListener('click', () => plotter?.toggle());
   $('#hudPlotter').addEventListener('click', () => plotter?.toggle());
+  $('#fullscreenBtn').addEventListener('click', toggleFullscreen);
+  $('#hudFullscreen').addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', syncFullscreenUi);
   $('#canvasFocusBtn').addEventListener('click', () => setCanvasFocus(!canvasFocus));
   $('#hudExit').addEventListener('click', () => setCanvasFocus(false));
   $('#hudPalette').addEventListener('click', () => toggleFocusDrawer('palette'));
@@ -1370,6 +1621,11 @@ function bindKeyboard() {
     }
     if (mod || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (e.shiftKey && key === 'f') {
+      e.preventDefault();
+      toggleFullscreen();
+      return;
+    }
     if (key === 'f') {
       setCanvasFocus(!canvasFocus);
       return;
@@ -1414,12 +1670,52 @@ function iconSvg(type) {
     case 'voltmeter':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v9l5 3" opacity=".5"/><text x="24" y="21" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">V</text></svg>`;
     case 'relay':
-      return `<svg viewBox="0 0 48 32"><rect x="7" y="4" width="34" height="24" rx="4" stroke-dasharray="3 2.4"/><path d="M13 23h22v-6H13zM13 15h22" opacity=".75"/><path d="M18 9h12M30 9l-4 4"/><path d="M13 23v4M35 23v4M13 9V4M35 9V4" opacity=".45"/></svg>`;
+      return `<svg viewBox="0 0 48 32"><rect x="6" y="4" width="36" height="24" rx="4" stroke-dasharray="3 2.4"/><path d="M12 12h18M12 20h18M30 12l-10 8"/><circle cx="12" cy="12" r="1.8"/><circle cx="31" cy="12" r="1.8"/><circle cx="31" cy="20" r="1.8"/><path d="M12 24v3M36 24v3M12 8V4M36 8V4" opacity=".45"/></svg>`;
     case 'bell':
       return `<svg viewBox="0 0 48 32"><path d="M3 22h8M37 22h8"/><path d="M13 21h22"/><path d="M16 20V12c0-7 4-10 8-10s8 3 8 10v8"/><path d="M21 21c0 4 6 4 6 0" /><circle cx="27" cy="25" r="2.4"/><path d="M35 8c4 2 5 5 5 8" opacity=".5"/></svg>`;
+    case 'resistor':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><rect x="11" y="9" width="26" height="14" rx="2"/><path d="m15 16 3-5 4 10 4-10 4 10 3-5" opacity=".7"/></svg>`;
+    case 'motor':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v16M16 16h16M18.5 10.5l11 11M29.5 10.5l-11 11" opacity=".55"/><circle cx="24" cy="16" r="2.4"/></svg>`;
+    case 'diode':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h9M36 16h9"/><path d="M12 8v16l13-8zM25 7v18"/></svg>`;
+    case 'led':
+      return `<svg viewBox="0 0 48 32"><path d="M3 18h9M33 18h9"/><path d="M12 10v16l12-8zM24 9v18"/><path d="m27 10 6-6m-1 0h1v1M32 14l5-5m-1 0h1v1" opacity=".75"/></svg>`;
+    case 'npn':
+    case 'pnp':
+      return `<svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="11"/><path d="M5 16h8M21 10v12"/><path d="m21 12 9-6v-3M21 20l9 6v3"/><path d="${type === 'npn' ? 'm29 23-3 1 2 2' : 'm29 9 3-1-2-2'}"/></svg>`;
+    case 'mosfet':
+      return `<svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="11"/><path d="M5 16h8M21 9v14M25 9v5M25 18v5M29 8v16M33 6v20" opacity=".9"/><path d="m25 20 3-2v4z" fill="currentColor" stroke="none"/></svg>`;
+    case 'scr':
+      return `<svg viewBox="0 0 48 32"><path d="M24 3v9M24 24v5"/><path d="M13 9h22l-11 10zM13 19h22"/><path d="M5 16h10l5 3" opacity=".8"/></svg>`;
     default:
       return '';
   }
+}
+
+async function toggleFullscreen() {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } else {
+      await document.exitFullscreen();
+    }
+    syncFullscreenUi();
+  } catch {
+    showToast('浏览器未允许全屏，请使用 F11 或浏览器菜单');
+  }
+}
+
+function syncFullscreenUi() {
+  const on = !!document.fullscreenElement;
+  document.body.classList.toggle('is-fullscreen', on);
+  const btn = $('#fullscreenBtn');
+  if (btn) {
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? '退出全屏 (Shift+F)' : '整个实验室全屏 (Shift+F)';
+  }
+  const hud = $('#hudFullscreen');
+  if (hud) hud.textContent = on ? '退出全屏' : '全屏';
 }
 
 function snap(v) {

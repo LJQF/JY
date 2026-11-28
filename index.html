@@ -67,6 +67,10 @@
             <span class="engine-dot"></span>
             <span id="engineText">仿真就绪</span>
           </span>
+          <button class="icon-btn" id="fullscreenBtn" type="button" title="整个实验室全屏 (Shift+F)" aria-label="整个实验室全屏">
+            <svg class="expand-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" /></svg>
+            <svg class="collapse-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4H3M17 7h-4V3M13 17v-4h4M3 13h4v4" /></svg>
+          </button>
           <button class="icon-btn" id="soundBtn" type="button" title="声音开关" aria-label="声音开关" aria-pressed="false">
             <svg class="icon-sound-on" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M3.5 7.5v5h3l4 3.2V4.3l-4 3.2z" />
@@ -91,13 +95,13 @@
           <button class="drawer-close" type="button" data-close-drawer aria-label="关闭元件库">×</button>
           <div class="panel-heading">
             <span>元件库</span>
-            <span class="count-badge">08</span>
+            <span class="count-badge">16</span>
           </div>
           <p class="panel-hint">拖动或点击，添加到实验台</p>
-          <div class="palette-grid" id="paletteGrid"></div>
+          <div class="palette-groups" id="paletteGrid"></div>
           <div class="palette-note">
             <span class="note-glyph">i</span>
-            <p>接线模式：依次点击两个金属接线柱。拖动元件可重新布局。</p>
+            <p>接线：点第一个接线柱，再点画布加拐角，最后点目标接线柱。右键取消。</p>
           </div>
           <div class="palette-spacer"></div>
           <button class="reset-link" id="resetExampleBtn" type="button">
@@ -130,6 +134,7 @@
               <button type="button" class="hud-text-btn" id="hudPalette" title="元件库">元件</button>
               <button type="button" class="hud-text-btn" id="hudInspector" title="属性面板">属性</button>
               <button type="button" class="hud-text-btn" id="hudPlotter" title="实时曲线">曲线</button>
+              <button type="button" class="hud-text-btn" id="hudFullscreen" title="整个实验室全屏">全屏</button>
               <span class="hud-divider"></span>
               <button type="button" class="hud-exit-btn" id="hudExit" title="退出大画布 (F)">退出</button>
             </div>
@@ -429,7 +434,7 @@
           <div class="help-item">
             <span class="help-index">02</span>
             <h3>连接与缩放</h3>
-            <p>点击第一个接线柱，再点击画布添加拐角，最后点击另一个接线柱完成。滚轮缩放、拖动空白平移；按 D 进入删除模式。</p>
+            <p>点第一个接线柱，点画布加拐角，最后点目标接线柱。右键可丢弃未完成导线，Backspace 撤销拐角。滚轮缩放、拖动空白平移。</p>
           </div>
           <div class="help-item">
             <span class="help-index">03</span>
@@ -441,6 +446,11 @@
             <h3>观察 3D</h3>
             <p>拖动旋转视角，滚轮缩放。通电后灯泡发光、继电器吸合、电铃敲击，电表上方同步显示读数。</p>
           </div>
+          <div class="help-item">
+            <span class="help-index">05</span>
+            <h3>全屏与扩展元件</h3>
+            <p>按 Shift+F 将整个实验室切换为浏览器全屏。元件库新增电阻、电机、二极管、LED、BJT、MOSFET、可控硅，以及单刀双掷开关与继电器。</p>
+          </div>
         </div>
         <div class="help-shortcuts">
           <span><kbd>V</kbd> 选择</span>
@@ -449,11 +459,12 @@
           <span><kbd>R</kbd> 旋转</span>
           <span><kbd>Backspace</kbd> 撤销拐角</span>
           <span><kbd>F</kbd> 大画布</span>
+          <span><kbd>Shift</kbd> + <kbd>F</kbd> 浏览器全屏</span>
           <span><kbd>Delete</kbd> 删除选中</span>
           <span><kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销</span>
         </div>
         <div class="help-footer">
-          <span>模型基于中学直流电学：理想电压源 + 内阻，电表非理想化处理。</span>
+          <span>基础电路为 MNA 求解；半导体采用教学简化开关模型，用于理解导通、截止与触发逻辑。</span>
           <button class="primary-btn" type="button" data-close-modal>开始实验</button>
         </div>
       </div>

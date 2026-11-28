@@ -4,6 +4,7 @@ import {
   BOARD,
   TYPES,
   componentBounds,
+  getTerminals,
   terminalPoint,
   terminalNormal,
   terminalLocal,
@@ -244,7 +245,7 @@ export class Diagram2D {
   componentMarkup(comp, selected) {
     const def = TYPES[comp.type];
     const sel = selected?.kind === 'component' && selected.id === comp.id;
-    const terminalMarkup = def.terminals
+    const terminalMarkup = getTerminals(comp)
       .map((t) => {
         const pending = this.pending?.c === comp.id && this.pending?.t === t.id;
         return `<g class="terminal ${pending ? 'is-pending' : ''}" data-comp="${comp.id}" data-term="${t.id}" transform="translate(${t.x} ${t.y})" aria-label="接线柱 ${t.id}">
@@ -282,6 +283,22 @@ export class Diagram2D {
         return this.relaySymbol(comp);
       case 'bell':
         return this.bellSymbol(comp);
+      case 'resistor':
+        return this.resistorSymbol(comp);
+      case 'motor':
+        return this.motorSymbol(comp);
+      case 'diode':
+        return this.diodeSymbol(comp);
+      case 'led':
+        return this.ledSymbol(comp);
+      case 'npn':
+        return this.transistorSymbol(comp, 'npn');
+      case 'pnp':
+        return this.transistorSymbol(comp, 'pnp');
+      case 'mosfet':
+        return this.mosfetSymbol(comp);
+      case 'scr':
+        return this.scrSymbol(comp);
       default:
         return '';
     }
@@ -305,6 +322,18 @@ export class Diagram2D {
   }
 
   switchSymbol(comp) {
+    if (comp.props.switchType === 'spdt') {
+      const toNc = comp.props.position === 'nc';
+      return `<g>
+        <path d="M -74 0 H -26 M 24 -30 H 74 M 24 30 H 74" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+        <circle cx="-26" cy="0" r="4.2" fill="${PAPER}" stroke="${INK}" stroke-width="2"/>
+        <circle cx="24" cy="-30" r="4.2" fill="${PAPER}" stroke="${INK}" stroke-width="2"/>
+        <circle cx="24" cy="30" r="4.2" fill="${PAPER}" stroke="${INK}" stroke-width="2"/>
+        <path d="M -22 ${toNc ? 2 : -2} L 20 ${toNc ? 26 : -26}" stroke="${INK}" stroke-width="4.6" stroke-linecap="round"/>
+        <circle cx="20" cy="${toNc ? 26 : -26}" r="4" fill="#f0b45c" stroke="${INK}" stroke-width="1.5"/>
+        <text x="-7" y="18" text-anchor="middle" class="symbol-note">单刀双掷</text>
+      </g>`;
+    }
     const closed = !!comp.props.closed;
     return `<g>
       <path d="M -62 0 H -24 M 24 0 H 62" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
@@ -315,7 +344,7 @@ export class Diagram2D {
         <path d="M -21 -2 L 9 -32" stroke="${INK}" stroke-width="4.6" stroke-linecap="round"/>
         <circle cx="9" cy="-32" r="4" fill="#f0b45c" stroke="${INK}" stroke-width="1.5"/>
       </g>
-      <path d="M 0 16 H 40" stroke="#b9ad94" stroke-width="1" stroke-dasharray="2 3" opacity="0.7"/>
+      <text x="0" y="19" text-anchor="middle" class="symbol-note">单刀单掷</text>
     </g>`;
   }
 
@@ -362,26 +391,23 @@ export class Diagram2D {
 
   relaySymbol(comp) {
     return `<g>
-      <rect x="-86" y="-56" width="172" height="112" rx="12" fill="rgba(100,168,233,0.045)" stroke="#8aa7bc" stroke-width="1.2" stroke-dasharray="5 4"/>
-      <path d="M -96 -30 H -68 M -96 30 H -68 M 68 -30 H 96 M 68 30 H 96" stroke="${INK}" stroke-width="2.4" fill="none"/>
+      <rect x="-90" y="-64" width="180" height="126" rx="12" fill="rgba(100,168,233,0.045)" stroke="#8aa7bc" stroke-width="1.2" stroke-dasharray="5 4"/>
+      <path d="M -104 -38 H -58 M 58 -38 H 104 M 58 0 H 104" stroke="${INK}" stroke-width="2.3" fill="none"/>
       <g class="relay-contact">
-        <path d="M -68 -30 H -30 M 30 -30 H 68" stroke="${INK}" stroke-width="2.3" fill="none"/>
-        <circle cx="-30" cy="-30" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
-        <circle cx="30" cy="-30" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
-        <path class="contact-lever closed" d="M -27 -32 L 27 -32" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
-        <path class="contact-lever open" d="M -27 -32 L 7 -49" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
-        <text x="0" y="-45" text-anchor="middle" class="symbol-note">常开触点 K</text>
+        <circle cx="-46" cy="-38" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
+        <circle cx="52" cy="-38" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
+        <circle cx="52" cy="0" r="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.8"/>
+        <path class="contact-lever to-no" d="M -43 -40 L 49 -40" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
+        <path class="contact-lever to-nc" d="M -43 -36 L 49 0" stroke="${INK}" stroke-width="4.2" stroke-linecap="round"/>
       </g>
       <g class="relay-coil">
-        <path d="M -68 30 H -48 M 48 30 H 68" stroke="${INK}" stroke-width="2.3" fill="none"/>
-        <rect x="-48" y="18" width="96" height="24" rx="3" fill="${PAPER}" stroke="${INK}" stroke-width="2.1"/>
-        <path d="M -36 20 V 40 M -24 20 V 40 M -12 20 V 40 M 0 20 V 40 M 12 20 V 40 M 24 20 V 40 M 36 20 V 40" stroke="#7a8790" stroke-width="1.2"/>
-        <path d="M 0 18 V -6" stroke="${INK}" stroke-width="1.6" stroke-dasharray="3 3"/>
-        <path d="M -6 -6 H 6" stroke="${INK}" stroke-width="2"/>
-        <text x="0" y="12" text-anchor="middle" class="symbol-note">线圈 C</text>
+        <path d="M -104 38 H -52 M 52 38 H 104" stroke="${INK}" stroke-width="2.3" fill="none"/>
+        <rect x="-52" y="25" width="104" height="26" rx="3" fill="${PAPER}" stroke="${INK}" stroke-width="2.1"/>
+        <path d="M -40 27 V 49 M -28 27 V 49 M -16 27 V 49 M -4 27 V 49 M 8 27 V 49 M 20 27 V 49 M 32 27 V 49 M 44 27 V 49" stroke="#7a8790" stroke-width="1.2"/>
+        <path d="M 0 25 V -4" stroke="${INK}" stroke-width="1.6" stroke-dasharray="3 3"/>
+        <path d="M -6 -4 H 6" stroke="${INK}" stroke-width="2"/>
+        <text x="0" y="19" text-anchor="middle" class="symbol-note">线圈 C · SPDT</text>
       </g>
-      <text x="-82" y="-39" class="terminal-inline">K</text>
-      <text x="-82" y="45" class="terminal-inline">C</text>
     </g>`;
   }
 
@@ -398,6 +424,94 @@ export class Diagram2D {
         <path d="M 43 -20 Q 55 -1 43 18"/>
       </g>
       <text x="0" y="-40" text-anchor="middle" class="symbol-note">电铃</text>
+    </g>`;
+  }
+
+  resistorSymbol(comp) {
+    const r = Number(comp.props.resistance) || 10;
+    return `<g>
+      <path d="M -56 0 H -38 M 38 0 H 56" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <rect x="-38" y="-18" width="76" height="36" rx="4" fill="${PAPER}" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M -24 0 H -16 L -12 -10 L -4 10 L 4 -10 L 12 10 L 16 0 H 24" fill="none" stroke="#a87336" stroke-width="1.5" stroke-linejoin="round"/>
+      <text x="0" y="-25" text-anchor="middle" class="symbol-note">R</text>
+      <text x="0" y="32" text-anchor="middle" class="symbol-value">${formatNum(r, r % 1 ? 1 : 0)} Ω</text>
+    </g>`;
+  }
+
+  motorSymbol(comp) {
+    return `<g>
+      <path d="M -58 0 H -36 M 36 0 H 58" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <circle cx="0" cy="0" r="35" fill="${PAPER}" stroke="${INK}" stroke-width="2.5"/>
+      <circle cx="0" cy="0" r="29" fill="none" stroke="#6fd1ff" stroke-width="1" opacity="0.55"/>
+      <g class="motor-rotor">
+        <path d="M 0 -24 V 24 M -24 0 H 24 M -17 -17 L 17 17 M 17 -17 L -17 17" stroke="#4d899f" stroke-width="2.2" stroke-linecap="round" opacity="0.72"/>
+      </g>
+      <circle cx="0" cy="0" r="7" fill="#6fd1ff" stroke="${INK}" stroke-width="1.5"/>
+      <text x="0" y="25" text-anchor="middle" class="symbol-note">M</text>
+    </g>`;
+  }
+
+  diodeSymbol(comp) {
+    return `<g>
+      <path d="M -50 0 H -18 M 18 0 H 50" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <path d="M -18 -21 L 18 0 L -18 21 Z" fill="rgba(143,168,255,0.16)" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>
+      <path d="M 18 -23 V 23" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <text x="0" y="-31" text-anchor="middle" class="symbol-note">二极管</text>
+    </g>`;
+  }
+
+  ledSymbol(comp) {
+    const color = comp.props.color || '#ff5b4d';
+    return `<g>
+      <circle class="led-glow" cx="0" cy="0" r="39" fill="${color}" opacity="0"/>
+      <path d="M -54 0 H -20 M 20 0 H 54" stroke="${INK}" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+      <path d="M -20 -22 L 20 0 L -20 22 Z" fill="${color}" fill-opacity="0.22" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>
+      <path d="M 20 -24 V 24" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <g class="led-arrows" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round">
+        <path d="M 3 -31 L 15 -43 M 15 -43 H 7 M 15 -43 V -35"/>
+        <path d="M 17 -27 L 29 -39 M 29 -39 H 21 M 29 -39 V -31"/>
+      </g>
+      <text x="0" y="-50" text-anchor="middle" class="symbol-note">LED</text>
+    </g>`;
+  }
+
+  transistorSymbol(comp, kind) {
+    const isPnp = kind === 'pnp';
+    const topLabel = isPnp ? 'E' : 'C';
+    const bottomLabel = isPnp ? 'C' : 'E';
+    const arrow = isPnp ? 'M 24 -33 L 40 -39 L 32 -50' : 'M 24 33 L 38 43 L 42 29';
+    return `<g>
+      <circle cx="0" cy="0" r="37" fill="${PAPER}" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M -66 0 H -25" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M -25 -22 V 22" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path d="M -25 -9 L 7 -18 L 42 -32 V -60" stroke="${INK}" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+      <path d="M -25 9 L 7 18 L 42 32 V 60" stroke="${INK}" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+      <path d="${arrow}" fill="${INK}" stroke="none"/>
+      <text x="4" y="4" text-anchor="middle" class="symbol-note">${isPnp ? 'PNP' : 'NPN'}</text>
+    </g>`;
+  }
+
+  mosfetSymbol(comp) {
+    return `<g>
+      <circle cx="0" cy="0" r="37" fill="${PAPER}" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M -66 0 H -34" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M -34 -23 V 23" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M -24 -24 V -3 M -24 3 V 24" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path d="M -14 -25 V -5 M -14 5 V 25" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 42 -60 V -18 H -14 M 42 60 V 18 H -14" stroke="${INK}" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+      <path d="M 5 18 L 20 10 L 20 26 Z" fill="${INK}"/>
+      <text x="8" y="4" text-anchor="middle" class="symbol-note">N-MOS</text>
+    </g>`;
+  }
+
+  scrSymbol(comp) {
+    return `<g>
+      <circle cx="0" cy="0" r="37" fill="${PAPER}" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M 42 -60 V -27 M 42 27 V 60" stroke="${INK}" stroke-width="2.5" fill="none"/>
+      <path d="M 19 -24 H 65 L 42 11 Z" fill="rgba(199,156,255,0.15)" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M 19 11 H 65" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path d="M -66 0 H -18 L 22 11" stroke="${INK}" stroke-width="2.2" fill="none" stroke-linejoin="round"/>
+      <text x="39" y="-2" text-anchor="middle" class="symbol-note">SCR</text>
     </g>`;
   }
 
@@ -422,7 +536,11 @@ export class Diagram2D {
       case 'battery':
         return `${formatNum(Math.abs(d.u), 2)} V`;
       case 'switch':
-        return comp.props.closed ? '闭合' : '断开';
+        return comp.props.switchType === 'spdt'
+          ? `COM → ${comp.props.position === 'nc' ? 'NC' : 'NO'}`
+          : comp.props.closed
+            ? '闭合'
+            : '断开';
       case 'bulb':
         return `${formatNum(Math.abs(d.i), 2)} A · ${Math.round((d.brightness || 0) * 100)}%`;
       case 'rheostat':
@@ -432,9 +550,24 @@ export class Diagram2D {
       case 'voltmeter':
         return `${formatNum(Math.abs(d.reading || 0), 2)} V`;
       case 'relay':
-        return d.engaged ? '吸合 · 触点闭合' : '释放 · 触点断开';
+        return d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
       case 'bell':
         return d.ringing ? '响铃中' : '待机';
+      case 'resistor':
+        return `${formatNum(comp.props.resistance, 0)} Ω · ${formatNum(Math.abs(d.i), 2)} A`;
+      case 'motor':
+        return d.spinning ? `${Math.round(d.rpm || 0)} rpm` : '停转';
+      case 'diode':
+        return d.on ? `导通 · ${formatNum(Math.abs(d.i), 2)} A` : '截止';
+      case 'led':
+        return d.on ? `发光 · ${formatNum(Math.abs(d.i), 2)} A` : '截止';
+      case 'npn':
+      case 'pnp':
+        return d.on ? `导通 · Ic ${formatNum(Math.abs(d.ic || 0), 2)} A` : '截止';
+      case 'mosfet':
+        return d.on ? `导通 · Id ${formatNum(Math.abs(d.id || 0), 2)} A` : '截止';
+      case 'scr':
+        return d.on ? `导通 · Ia ${formatNum(Math.abs(d.ia || 0), 2)} A` : '关断';
       default:
         return '';
     }
@@ -462,6 +595,16 @@ export class Diagram2D {
           const circle = g.querySelector('.bulb-body');
           if (circle) circle.setAttribute('fill', bright > 0.03 ? `rgba(255, 229, 143, ${0.2 + bright * 0.72})` : PAPER);
         }
+      }
+      if (c.type === 'led') {
+        const bright = Math.max(0, Math.min(1.4, (d.brightness || 0) / 1.2));
+        const glow = g.querySelector('.led-glow');
+        if (glow) glow.setAttribute('opacity', (bright * 0.75).toFixed(3));
+        g.classList.toggle('is-on', !!d.on);
+      }
+      if (c.type === 'motor') g.classList.toggle('is-spinning', !!d.spinning);
+      if (['diode', 'npn', 'pnp', 'mosfet', 'scr'].includes(c.type)) {
+        g.classList.toggle('is-on', !!d.on);
       }
       g.classList.toggle('is-overload', !!d.overload);
       const label = this.svg.querySelector(`[data-label="${cssEscape(c.id)}"] .comp-value`);
@@ -495,7 +638,15 @@ export class Diagram2D {
       const p = this.toBoard(e.clientX, e.clientY);
       this.options.onAddComponent?.(type, this.snap(p.x), this.snap(p.y));
     });
-    this.svg.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.svg.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (this.pending) {
+        this.pending = null;
+        this.options.onToast?.('已取消未完成的导线');
+        this.options.onHint?.('接线已取消；接线过程中右键可随时丢弃预览');
+        this.render();
+      }
+    });
     this.svg.addEventListener(
       'wheel',
       (e) => {
@@ -533,6 +684,16 @@ export class Diagram2D {
       if (wireEl) {
         this.options.onDeleteWire?.(wireEl.dataset.wire);
         return;
+      }
+      return;
+    }
+    if (e.button === 2) {
+      e.preventDefault();
+      if (this.pending) {
+        this.pending = null;
+        this.options.onToast?.('已取消未完成的导线');
+        this.options.onHint?.('接线已取消；接线过程中右键可随时丢弃预览');
+        this.render();
       }
       return;
     }
@@ -669,7 +830,11 @@ export class Diagram2D {
     if (!comp) return;
     if (!drag.moved) {
       if (comp.type === 'switch') {
-        comp.props.closed = !comp.props.closed;
+        if (comp.props.switchType === 'spdt') {
+          comp.props.position = comp.props.position === 'nc' ? 'no' : 'nc';
+        } else {
+          comp.props.closed = !comp.props.closed;
+        }
         this.options.onCommit?.('toggle-switch');
         this.render();
       }
