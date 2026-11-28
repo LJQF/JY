@@ -1131,7 +1131,7 @@ function setTool(tool, silent = false) {
   if (!silent) {
     setToolHint(
       tool === 'wire'
-        ? '点击第一个接线柱，再点击目标接线柱'
+        ? '点击第一个接线柱，再点画布添加转角，最后点目标接线柱'
         : tool === 'delete'
           ? '删除模式：直接点击元件或导线，无需先选中'
           : '拖动元件开始搭建电路',
@@ -1334,6 +1334,14 @@ function bindKeyboard() {
     if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       redo();
+      return;
+    }
+    if (
+      diagram.pending &&
+      (e.key === 'Backspace' || e.key === 'Delete')
+    ) {
+      e.preventDefault();
+      diagram.popWaypoint();
       return;
     }
     if (e.key === 'Escape') {

@@ -159,18 +159,31 @@ export class Diagram2D {
       </g>`;
   }
 
-  previewMarkup() {
-    if (!this.pending) return '';
+  previewGeometry() {
+    if (!this.pending) return null;
     const comp = this.state.components.find((c) => c.id === this.pending.c);
-    if (!comp) return '';
-    const p = terminalPoint(comp, this.pending.t);
-    if (!p) return '';
-    const hover = this.hoverPoint;
-    const midX = (p.x + hover.x) / 2;
-    const d = `M ${p.x} ${p.y} L ${midX} ${p.y} L ${midX} ${hover.y} L ${hover.x} ${hover.y}`;
+    if (!comp) return null;
+    const start = terminalPoint(comp, this.pending.t);
+    if (!start) return null;
+    const via = (this.pending.via || []).map((p) => ({ x: p.x, y: p.y }));
+    const end = this.hoverPoint || start;
+    const raw = [start, ...via, end];
+    const path = roundedPath(orthogonalizePoints(raw), 11);
+    return { path, start, end, via };
+  }
+
+  previewMarkup() {
+    const geo = this.previewGeometry();
+    if (!geo) return '';
     return `<g class="wire-preview" pointer-events="none">
-      <path d="${d}" fill="none" stroke="#129a91" stroke-width="2" stroke-dasharray="5 5" opacity="0.8"/>
-      <circle cx="${hover.x}" cy="${hover.y}" r="4" fill="#129a91" opacity="0.85"/>
+      <path d="${geo.path}" fill="none" stroke="#129a91" stroke-width="2" stroke-dasharray="5 5" opacity="0.85"/>
+      ${geo.via
+        .map(
+          (p, i) =>
+            `<g class="preview-waypoint"><rect x="${p.x - 4}" y="${p.y - 4}" width="8" height="8" rx="2" fill="#f0b45c" stroke="#8a5b16" stroke-width="1.2"/><text x="${p.x + 8}" y="${p.y - 7}">${i + 1}</text></g>`,
+        )
+        .join('')}
+      <circle cx="${geo.end.x}" cy="${geo.end.y}" r="4" fill="#129a91" opacity="0.85"/>
     </g>`;
   }
 
@@ -539,6 +552,13 @@ export class Diagram2D {
       return;
     }
 
+    // 正在接线时，点击画布任意位置都是“加一个转角”，而不是取消预览
+    if (this.pending) {
+      e.preventDefault();
+      this.addWaypoint(this.toBoard(e.clientX, e.clientY));
+      return;
+    }
+
     const compEl = target.closest?.('[data-comp]');
     if (compEl && compEl.classList.contains('component')) {
       const comp = this.state.components.find((c) => c.id === compEl.dataset.comp);
@@ -608,15 +628,14 @@ export class Diagram2D {
     if (this.pending) {
       const preview = this.svg.querySelector('.wire-preview');
       if (preview) {
-        const comp = this.state.components.find((c) => c.id === this.pending.c);
-        const start = comp ? terminalPoint(comp, this.pending.t) : null;
-        if (start) {
-          const mx = (start.x + p.x) / 2;
-          const d = `M ${start.x} ${start.y} L ${mx} ${start.y} L ${mx} ${p.y} L ${p.x} ${p.y}`;
-          preview.querySelector('path').setAttribute('d', d);
-          const dot = preview.querySelector('circle');
-          dot.setAttribute('cx', p.x);
-          dot.setAttribute('cy', p.y);
+        const geo = this.previewGeometry();
+        if (geo) {
+          preview.querySelector('path').setAttribute('d', geo.path);
+          const dot = preview.querySelector(':scope > circle');
+          if (dot) {
+            dot.setAttribute('cx', geo.end.x);
+            dot.setAttribute('cy', geo.end.y);
+          }
         }
       }
     }
@@ -665,8 +684,13 @@ export class Diagram2D {
   handleTerminal(compId, termId) {
     if (this.mode === 'delete') return;
     if (!this.pending) {
-      this.pending = { c: compId, t: termId };
-      this.options.onHint?.('再点击另一个接线柱，完成导线连接');
+      const comp = this.state.components.find((c) => c.id === compId);
+      this.pending = { c: compId, t: termId, via: [] };
+      if (comp) {
+        const start = terminalPoint(comp, termId);
+        if (start) this.hoverPoint = start;
+      }
+      this.options.onHint?.('点击空白处添加转角；点击另一个接线柱完成');
       this.render();
       return;
     }
@@ -677,10 +701,8 @@ export class Diagram2D {
     }
     const a = this.pending;
     const b = { c: compId, t: termId };
-    this.pending = null;
     if (a.c === b.c) {
       this.options.onToast?.('同一元件的两个接线柱不能直接短接');
-      this.render();
       return;
     }
     const exists = this.state.wires.some(
@@ -690,11 +712,46 @@ export class Diagram2D {
     );
     if (exists) {
       this.options.onToast?.('这两个接线柱已经连接');
-      this.render();
       return;
     }
-    this.state.wires.push({ id: uid('w'), a, b, via: null });
+    this.pending = null;
+    const via = Array.isArray(a.via) && a.via.length ? a.via.map((p) => ({ x: p.x, y: p.y })) : null;
+    this.state.wires.push({ id: uid('w'), a: { c: a.c, t: a.t }, b, via });
     this.options.onCommit?.('wire');
+    this.render();
+  }
+
+  addWaypoint(point) {
+    if (!this.pending) return;
+    const x = this.snap(point.x);
+    const y = this.snap(point.y);
+    const comp = this.state.components.find((c) => c.id === this.pending.c);
+    const start = comp ? terminalPoint(comp, this.pending.t) : null;
+    const last = this.pending.via[this.pending.via.length - 1] || start;
+    if (last && Math.hypot(x - last.x, y - last.y) < 8) return;
+    this.pending.via.push({ x, y });
+    this.hoverPoint = { x, y };
+    this.options.onHint?.(
+      `已添加第 ${this.pending.via.length} 个转角 · 点击接线柱完成，Backspace 撤销`,
+    );
+    this.render();
+  }
+
+  popWaypoint() {
+    if (!this.pending) return;
+    if (this.pending.via.length) {
+      this.pending.via.pop();
+      const last = this.pending.via[this.pending.via.length - 1];
+      if (last) this.hoverPoint = { ...last };
+      this.options.onHint?.(
+        this.pending.via.length
+          ? `已撤销一步 · 还剩 ${this.pending.via.length} 个转角，点击接线柱完成`
+          : '已清除全部转角 · 点击空白处添加转角，点击接线柱完成',
+      );
+    } else {
+      this.pending = null;
+      this.options.onHint?.('已取消接线');
+    }
     this.render();
   }
 
