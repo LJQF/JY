@@ -1380,41 +1380,26 @@ body[data-view="3d"] .tool-3d {
 
 .wire-flow {
   opacity: 0;
+  stroke-dasharray: 0 42;
   transition: opacity 0.3s ease;
   pointer-events: none;
+  filter: drop-shadow(0 0 2.2px rgba(255, 167, 42, 0.65));
 }
 
-#circuitBoard.is-live .wire-flow {
+#circuitBoard.is-live .wire:not(.is-zero) .wire-flow {
+  opacity: 0.95;
   animation: wireFlow var(--flow-duration, 1s) linear infinite;
+  animation-direction: var(--flow-direction, normal);
 }
 
 @keyframes wireFlow {
   to {
-    stroke-dashoffset: -30;
+    stroke-dashoffset: -42;
   }
 }
 
 .current-dot {
-  fill: #ffb43c;
-  opacity: 0;
-  filter: drop-shadow(0 0 2.2px rgba(255, 167, 42, 0.65));
-  pointer-events: none;
-  offset-rotate: 0deg;
-}
-
-#circuitBoard.is-live .wire:not(.is-zero) .current-dot {
-  opacity: 0.95;
-  animation: currentDot var(--dot-duration, 1s) linear infinite;
-  animation-direction: var(--dot-direction, normal);
-}
-
-@keyframes currentDot {
-  from {
-    offset-distance: 0%;
-  }
-  to {
-    offset-distance: 100%;
-  }
+  display: none;
 }
 
 .preview-waypoint text {

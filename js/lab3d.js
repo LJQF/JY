@@ -24,6 +24,7 @@ export class Lab3D {
     this.clock = new THREE.Clock();
     this.componentRoots = new Map();
     this.models = new Map();
+    this.wireFlows = [];
     this.lastSignature = '';
     this.pointerDown = null;
     this.hoverId = null;
@@ -461,6 +462,7 @@ export class Lab3D {
   buildWires() {
     if (!this.state) return;
     this.disposeGroup(this.wireGroup);
+    this.wireFlows = [];
     const palette = [0xc34b3c, 0x1b232b, 0xbe4b3d, 0x1b232b];
     this.state.wires.forEach((wire, index) => {
       const a = this.state.components.find((c) => c.id === wire.a.c);
@@ -473,12 +475,12 @@ export class Lab3D {
       const via = Array.isArray(wire.via)
         ? wire.via.map((p) => ({ x: this.toX(p.x), z: this.toZ(p.y) }))
         : [];
-      const cable = this.makeCable(p0, p1, color, via);
+      const cable = this.makeCable(p0, p1, color, via, wire);
       this.wireGroup.add(cable);
     });
   }
 
-  makeCable(p0, p1, color, via = []) {
+  makeCable(p0, p1, color, via = [], wire = null) {
     const group = new THREE.Group();
     const start = new THREE.Vector3(p0.x, p0.y, p0.z);
     const end = new THREE.Vector3(p1.x, p1.y, p1.z);
@@ -527,7 +529,97 @@ export class Lab3D {
       cap.castShadow = false;
       group.add(cap);
     }
+    if (wire) this.addCableDots(group, curve, wire);
     return group;
+  }
+
+  addCableDots(group, curve, wire) {
+    const length = Math.max(0.1, curve.getLength());
+    const count = Math.max(2, Math.min(28, Math.round(length / 0.58)));
+    const dots = [];
+    for (let i = 0; i < count; i++) {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.046, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffb43c }),
+      );
+      dot.visible = false;
+      dot.renderOrder = 3;
+      group.add(dot);
+      dots.push(dot);
+    }
+    this.wireFlows.push({ wire, curve, length, dots });
+  }
+
+  wireCurrent(wire) {
+    if (!this.sim?.active) return { sign: 1, magnitude: 0 };
+    const ends = [
+      { c: wire.a.c, t: wire.a.t, pathEnd: 'a' },
+      { c: wire.b.c, t: wire.b.t, pathEnd: 'b' },
+    ];
+    let weighted = 0;
+    let magnitude = 0;
+    let firstSign = 0;
+    for (const end of ends) {
+      const comp = this.state.components.find((c) => c.id === end.c);
+      if (!comp) continue;
+      if (['battery', 'acSource', 'relay', 'npn', 'pnp', 'mosfet', 'scr'].includes(comp.type)) continue;
+      const d = this.sim.byId?.[comp.id];
+      if (!d) continue;
+      let current = d.i;
+      let roleA = 'a';
+      let roleB = 'b';
+      if (comp.type === 'transformer') {
+        if (end.t === 'p1' || end.t === 'p2') {
+          current = d.ip;
+          roleA = 'p1';
+          roleB = 'p2';
+        } else if (end.t === 's1' || end.t === 's2') {
+          current = d.is;
+          roleA = 's1';
+          roleB = 's2';
+        } else continue;
+      } else {
+        const ids = getTerminals(comp).map((t) => t.id);
+        if (!ids.includes('a') || !ids.includes('b')) continue;
+      }
+      if (!Number.isFinite(current)) continue;
+      let factor = 0;
+      if (end.pathEnd === 'a') factor = end.t === roleA ? -1 : end.t === roleB ? 1 : 0;
+      else factor = end.t === roleA ? 1 : end.t === roleB ? -1 : 0;
+      if (!factor) continue;
+      const contribution = current * factor;
+      if (!Number.isFinite(contribution)) continue;
+      weighted += contribution;
+      if (!firstSign && Math.abs(contribution) > 0.0005) firstSign = Math.sign(contribution);
+      magnitude = Math.max(magnitude, Math.abs(current));
+    }
+    if (magnitude < 0.0005) magnitude = Math.abs(this.sim.mainCurrent || 0);
+    const sign = Math.sign(weighted) || firstSign || 1;
+    return { sign, magnitude };
+  }
+
+  flowDuration(magnitude) {
+    const value = Math.abs(magnitude || 0);
+    if (value < 0.002) return 2.6;
+    return Math.max(0.28, Math.min(2.2, 0.72 / Math.max(value, 0.03)));
+  }
+
+  updateCurrentDots(time = 0) {
+    const live = !!this.sim?.active;
+    for (const flow of this.wireFlows) {
+      const info = this.wireCurrent(flow.wire);
+      const moving = live && info.magnitude > 0.002;
+      const duration = this.flowDuration(info.magnitude);
+      const phase = ((time / duration) % 1 + 1) % 1;
+      const directedPhase = info.sign < 0 ? (1 - phase) % 1 : phase;
+      flow.dots.forEach((dot, index) => {
+        dot.visible = moving;
+        if (!moving) return;
+        const t = ((index / flow.dots.length) + directedPhase) % 1;
+        const point = flow.curve.getPointAt(t);
+        dot.position.set(point.x, point.y + 0.045, point.z);
+      });
+    }
   }
 
   terminalWorld(comp, termId) {
@@ -1876,6 +1968,7 @@ export class Lab3D {
     for (const [id, model] of this.models) {
       model.update?.(sim.byId[id], time);
     }
+    this.updateCurrentDots(time);
   }
 
   setSelected(selection) {

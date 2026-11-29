@@ -268,17 +268,10 @@ export class Diagram2D {
     const flow = this.wireFlow(wire);
     const duration = this.flowDuration(flow.magnitude);
     const direction = flow.sign < 0 ? 'reverse' : 'normal';
-    const dots = [0, 1, 2]
-      .map(
-        (index) =>
-          `<circle class="current-dot" data-dot-index="${index}" r="3.1" style="offset-path:path('${path}'); --dot-duration:${duration}s; --dot-direction:${direction}; animation-delay:${(-index * duration) / 3}s"/>`,
-      )
-      .join('');
     return `<g class="wire ${sel ? 'is-selected' : ''} ${flow.magnitude <= 0.002 ? 'is-zero' : ''}" data-wire="${wire.id}" data-a="${wire.a.c}" data-b="${wire.b.c}">
       <path d="${path}" class="wire-halo" fill="none" stroke="#fffdf7" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="${path}" class="wire-base" fill="none" stroke="${sel ? ACCENT : '#33414d'}" stroke-width="${sel ? 3.8 : 3}" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${path}" class="wire-flow" fill="none" stroke="#e9a534" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13" opacity="${active ? 0.28 : 0}" style="--flow-duration:${duration}s"/>
-      <g class="current-dot-layer" pointer-events="none">${dots}</g>
+      <path d="${path}" class="wire-flow" fill="none" stroke="#ffb43c" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round" opacity="${active ? 0.95 : 0}" style="--flow-duration:${duration}s; --flow-direction:${direction}"/>
     </g>`;
   }
 
@@ -777,29 +770,24 @@ export class Diagram2D {
     if (!this.state) return;
     const live = !!this.sim?.active;
     this.svg.classList.toggle('is-live', live);
-    for (const flow of this.svg.querySelectorAll('.wire-flow')) {
-      flow.setAttribute('opacity', live ? '0.28' : '0');
-    }
     for (const wireEl of this.svg.querySelectorAll('.wire')) {
       const wire = this.state.wires.find((w) => w.id === wireEl.dataset.wire);
       if (!wire) continue;
       const flow = this.wireFlow(wire);
-      wireEl.classList.toggle('is-zero', flow.magnitude <= 0.002);
+      wireEl.classList.toggle('is-zero', flow.magnitude <= 0.002 || !live);
+      const flowEl = wireEl.querySelector('.wire-flow');
+      if (!flowEl) continue;
       const duration = this.flowDuration(flow.magnitude);
       const direction = flow.sign < 0 ? 'reverse' : 'normal';
-      for (const dot of wireEl.querySelectorAll('.current-dot')) {
-        const oldDuration = Number(dot.dataset.dotDuration) || 0;
-        if (Math.abs(oldDuration - duration) > 0.06) {
-          const index = Number(dot.dataset.dotIndex) || 0;
-          dot.dataset.dotDuration = String(duration);
-          dot.style.setProperty('--dot-duration', `${duration}s`);
-          dot.style.animationDelay = `${(-index * duration) / 3}s`;
-        }
-        if (dot.dataset.dotDirection !== direction) {
-          dot.dataset.dotDirection = direction;
-          dot.style.setProperty('--dot-direction', direction);
-        }
+      if (Math.abs((Number(flowEl.dataset.duration) || 0) - duration) > 0.06) {
+        flowEl.dataset.duration = String(duration);
+        flowEl.style.setProperty('--flow-duration', `${duration}s`);
       }
+      if (flowEl.dataset.direction !== direction) {
+        flowEl.dataset.direction = direction;
+        flowEl.style.setProperty('--flow-direction', direction);
+      }
+      flowEl.setAttribute('opacity', live && flow.magnitude > 0.002 ? '0.95' : '0');
     }
     for (const c of this.state.components) {
       const g = this.svg.querySelector(`[data-comp="${cssEscape(c.id)}"]`);
