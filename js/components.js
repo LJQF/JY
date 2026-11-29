@@ -477,7 +477,30 @@ const LED_OVERLOAD = {
   ],
 };
 
-export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER, LED_OVERLOAD];
+/* 交流点亮 LED：串联限流电阻，观察正半周发光 */
+const AC_LED = {
+  id: 'acLed',
+  title: '交流点亮 LED',
+  en: 'AC LED BLINK',
+  note: '交流电源串联 330 Ω 限流电阻，LED 在正半周发光、负半周截止。',
+  components: [
+    makeComponent('acSource', 'ac1', 240, 480, { voltage: 6, frequency: 2 }, 0),
+    makeComponent('switch', 'sw1', 450, 480, { closed: true }, 0),
+    makeComponent('resistor', 'r1', 650, 480, { resistance: 330 }, 0),
+    makeComponent('led', 'led1', 850, 480, {}, 0),
+  ],
+  wires: [
+    wire('ac1', 'b', 'sw1', 'a'),
+    wire('sw1', 'b', 'r1', 'a'),
+    wire('r1', 'b', 'led1', 'a'),
+    wire('led1', 'b', 'ac1', 'a', [
+      { x: 904, y: 560 },
+      { x: 170, y: 560 },
+    ]),
+  ],
+};
+
+export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER, AC_LED, LED_OVERLOAD];
 
 export function cloneExample(id = 'series') {
   const src = EXAMPLES.find((e) => e.id === id) || SERIES;

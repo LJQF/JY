@@ -178,7 +178,7 @@ function loadState() {
 }
 
 function isUnmodifiedExample(parsed) {
-  if (!['series', 'measure', 'relay', 'transformer', 'ac', 'ledOverload'].includes(parsed.id)) return false;
+  if (!['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload'].includes(parsed.id)) return false;
   if (parsed.edited) return false;
   if (needsExampleLayoutRefresh(parsed)) return true;
 
@@ -737,7 +737,7 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = ['series', 'measure', 'relay', 'transformer', 'ac', 'ledOverload'].indexOf(state.id);
+  const index = ['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload'].indexOf(state.id);
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
   const resetLabel = $('#resetExampleLabel');
   if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
@@ -1057,7 +1057,7 @@ function controlsFor(comp) {
             )
             .join('')}
         </div>
-        <div class="inline-note">正向导通阈值约 ${formatNumber(comp.props.vf, 1)} V；额定电流 ${formatNumber((Number(comp.props.maxA) || 0.02) * 1000, 0)} mA。超过额定电流会烧毁。</div>
+        <div class="inline-note">正向导通阈值约 ${formatNumber(comp.props.vf, 1)} V；额定电流 ${formatNumber((Number(comp.props.maxA) || 0.02) * 1000, 0)} mA。交流峰值需超过导通阈值，并建议串联限流电阻。</div>
       </div>`;
     }
     case 'npn':
@@ -1505,11 +1505,17 @@ function noteFor(comp, d) {
     return { text: d.on ? `二极管正向导通，压降约 ${formatNumber(Math.abs(d.u), 2)} V。` : '二极管反向截止，回路中几乎没有电流。', danger: !!d.overload };
   }
   if (comp.type === 'led') {
+    if (d.on) {
+      return {
+        text: `LED 正向发光，电流约 ${formatNumber(Math.abs(d.i) * 1000, 1)} mA。${Math.abs(d.i) > 0.04 ? '电流过大，请串联限流电阻。' : ''}`,
+        danger: !!d.overload,
+      };
+    }
     return {
-      text: d.on
-        ? `LED 正向发光，电流约 ${formatNumber(Math.abs(d.i) * 1000, 1)} mA。${Math.abs(d.i) > 0.04 ? '电流过大，请串联限流电阻。' : ''}`
+      text: sim?.hasAc
+        ? `LED 当前截止：交流瞬时电压未超过约 ${formatNumber(comp.props.vf, 1)} V 的正向导通阈值，或正处于负半周。需要交流峰值超过阈值，并串联限流电阻。`
         : 'LED 未正向导通，不发光。',
-      danger: !!d.overload,
+      danger: false,
     };
   }
   if (comp.type === 'npn' || comp.type === 'pnp') {

@@ -14,12 +14,14 @@ export class TransientSolver {
   constructor() {
     this.time = 0;
     this.prevCurrents = new Map();
+    this.ledStates = new Map();
     this.key = '';
   }
 
   reset() {
     this.time = 0;
     this.prevCurrents = new Map();
+    this.ledStates = new Map();
     this.key = '';
   }
 
@@ -40,8 +42,9 @@ export class TransientSolver {
       this.key = key;
       this.time = 0;
       this.prevCurrents.clear();
+      this.ledStates.clear();
     }
-    const result = solveStep(components, wires, this.prevCurrents, this.time, dt);
+    const result = solveStep(components, wires, this.prevCurrents, this.ledStates, this.time, dt);
     this.time += dt;
     for (const [id, currents] of Object.entries(result.transformerCurrents || {})) {
       this.prevCurrents.set(id, currents);
@@ -50,7 +53,7 @@ export class TransientSolver {
   }
 }
 
-function solveStep(components, wires, prevCurrents, time, dt) {
+function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
   const uf = new UnionFind();
   const compMap = new Map(components.map((c) => [c.id, c]));
   for (const c of components) {
@@ -191,6 +194,18 @@ function solveStep(components, wires, prevCurrents, time, dt) {
         info.elementKind = 'load';
         addResistor(node('a'), node('b'), info.resistance);
         break;
+      case 'diode':
+      case 'led': {
+        info.vf = Math.max(0, Number(comp.props.vf) || (comp.type === 'led' ? 1.8 : 0.65));
+        info.ron = Math.max(Number(comp.props.ron) || 2, 0.05);
+        info.roff = Math.max(Number(comp.props.roff) || 5e7, 1e4);
+        info.maxA = Math.max(0.001, Number(comp.props.maxA) || (comp.type === 'led' ? 0.02 : 0.05));
+        info.on = info.damaged ? false : !!ledStates.get(comp.id);
+        info.resistance = info.damaged ? 1e9 : info.on ? info.ron : info.roff;
+        addResistor(node('a'), node('b'), info.resistance);
+        info.elementKind = comp.type;
+        break;
+      }
       case 'ammeter':
         info.resistance = AMMETER_R;
         info.elementKind = 'meter';
@@ -322,6 +337,17 @@ function solveStep(components, wires, prevCurrents, time, dt) {
       item.spdt = info.spdt;
       item.va = v('a');
       item.vb = v(target);
+    } else if (comp.type === 'diode' || comp.type === 'led') {
+      const u = v('a') - v('b');
+      const i = u / (info.resistance || 1);
+      item.u = u;
+      item.i = i;
+      item.p = u * i;
+      item.on = !!info.on;
+      item.brightness = info.on ? Math.min(1.5, Math.abs(i) / info.maxA) : 0;
+      item.overload = Math.abs(i) > info.maxA * 1.03;
+      item.va = v('a');
+      item.vb = v('b');
     } else if (comp.type === 'bulb' || comp.type === 'motor') {
       const u = v('a') - v('b');
       const i = u / (info.resistance || 1);
@@ -364,6 +390,19 @@ function solveStep(components, wires, prevCurrents, time, dt) {
       item.u = item.va - item.vb;
     }
     byId[comp.id] = item;
+  }
+
+  for (const comp of components) {
+    if (comp.type !== 'diode' && comp.type !== 'led') continue;
+    const info = elementInfo.get(comp.id);
+    const item = byId[comp.id];
+    if (!info || !item) continue;
+    const wasOn = !!ledStates.get(comp.id);
+    const nextOn =
+      !info.damaged &&
+      (item.u > info.vf + 0.015 ||
+        (wasOn && item.u > info.vf - 0.28 && item.i > 1e-6));
+    ledStates.set(comp.id, nextOn);
   }
 
   const transformerCurrents = {};

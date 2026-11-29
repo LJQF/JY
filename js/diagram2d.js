@@ -299,10 +299,22 @@ export class Diagram2D {
       if (Math.abs(dx) > 1.5 && Math.abs(dy) > 1.5) {
         const horizontalFirst = Math.abs(n0.x) > 0.5 && Math.abs(n1.x) > 0.5;
         if (horizontalFirst) {
-          const mx = (q0.x + q1.x) / 2;
+          const left = Math.sign(n0.x) < 0 && Math.sign(n1.x) < 0;
+          const right = Math.sign(n0.x) > 0 && Math.sign(n1.x) > 0;
+          const mx = left
+            ? Math.min(q0.x, q1.x) - 16
+            : right
+              ? Math.max(q0.x, q1.x) + 16
+              : (q0.x + q1.x) / 2;
           points.push({ x: mx, y: q0.y }, { x: mx, y: q1.y });
         } else {
-          const my = (q0.y + q1.y) / 2;
+          const up = Math.sign(n0.y) < 0 && Math.sign(n1.y) < 0;
+          const down = Math.sign(n0.y) > 0 && Math.sign(n1.y) > 0;
+          const my = up
+            ? Math.min(q0.y, q1.y) - 16
+            : down
+              ? Math.max(q0.y, q1.y) + 16
+              : (q0.y + q1.y) / 2;
           points.push({ x: q0.x, y: my }, { x: q1.x, y: my });
         }
       }
