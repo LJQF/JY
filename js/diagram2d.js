@@ -275,10 +275,14 @@ export class Diagram2D {
     </g>`;
   }
 
-  flowDuration(magnitude = null) {
-    const i = Math.abs(magnitude == null ? this.sim?.mainCurrent || 0 : magnitude);
-    if (i < 0.002) return 2.6;
-    return Math.max(0.28, Math.min(2.2, 0.72 / Math.max(i, 0.03)));
+  flowSpeed() {
+    // Fixed visual speed shared by 2D and 3D; not tied to current magnitude.
+    return 100;
+  }
+
+  flowDuration() {
+    // The dashed stroke advances one 42-unit spacing per animation cycle.
+    return 42 / this.flowSpeed();
   }
 
   wireFlow(wire) {

@@ -598,10 +598,15 @@ export class Lab3D {
     return { sign, magnitude };
   }
 
-  flowDuration(magnitude) {
-    const value = Math.abs(magnitude || 0);
-    if (value < 0.002) return 2.6;
-    return Math.max(0.28, Math.min(2.2, 0.72 / Math.max(value, 0.03)));
+  flowSpeed() {
+    // World units per second. On screen this is just slightly faster than the 2D dot speed.
+    return 1.9;
+  }
+
+  flowDuration(magnitude, length = null) {
+    const worldSpeed = this.flowSpeed();
+    if (length && worldSpeed > 0) return Math.max(0.12, length / worldSpeed);
+    return 0.36;
   }
 
   updateCurrentDots(time = 0) {
@@ -609,7 +614,7 @@ export class Lab3D {
     for (const flow of this.wireFlows) {
       const info = this.wireCurrent(flow.wire);
       const moving = live && info.magnitude > 0.002;
-      const duration = this.flowDuration(info.magnitude);
+      const duration = this.flowDuration(info.magnitude, flow.length);
       const phase = ((time / duration) % 1 + 1) % 1;
       const directedPhase = info.sign < 0 ? (1 - phase) % 1 : phase;
       flow.dots.forEach((dot, index) => {
