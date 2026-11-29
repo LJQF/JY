@@ -43,6 +43,19 @@ export const TYPES = {
     defaults: { switchType: 'spst', closed: true, position: 'no' },
     accent: '#6ee7d8',
   },
+  capacitor: {
+    label: '电容',
+    short: '电容',
+    en: 'CAPACITOR',
+    w: 104,
+    h: 62,
+    terminals: [
+      { id: 'a', x: -56, y: 0, sym: '−' },
+      { id: 'b', x: 56, y: 0, sym: '+' },
+    ],
+    defaults: { capacitance: 1000, voltageRating: 25, damaged: false },
+    accent: '#a78bfa',
+  },
   resistor: {
     label: '定值电阻',
     short: '电阻',
@@ -250,7 +263,7 @@ export const TYPES = {
 };
 
 export const TYPE_GROUPS = [
-  { id: 'source', label: '电源与负载', types: ['battery', 'acSource', 'bulb', 'motor', 'resistor', 'rheostat', 'bell'] },
+  { id: 'source', label: '电源与负载', types: ['battery', 'acSource', 'bulb', 'motor', 'resistor', 'rheostat', 'capacitor', 'bell'] },
   { id: 'meter', label: '测量仪表', types: ['ammeter', 'voltmeter'] },
   { id: 'control', label: '开关与控制', types: ['switch', 'relay'] },
   { id: 'transform', label: '电磁变换', types: ['transformer'] },
@@ -264,6 +277,7 @@ export const TYPE_ORDER = [
   'bulb',
   'rheostat',
   'resistor',
+  'capacitor',
   'motor',
   'ammeter',
   'voltmeter',
@@ -500,7 +514,30 @@ const AC_LED = {
   ],
 };
 
-export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER, AC_LED, LED_OVERLOAD];
+/* RC 充电：观察电容端电压逐步上升 */
+const RC_CHARGE = {
+  id: 'rc',
+  title: 'RC 充电',
+  en: 'RC CHARGE',
+  note: '闭合开关，观察电容电压上升和充电电流衰减。',
+  components: [
+    makeComponent('battery', 'bat1', 300, 480, { voltage: 6 }, 0),
+    makeComponent('switch', 'sw1', 500, 480, { closed: false }, 0),
+    makeComponent('resistor', 'r1', 700, 480, { resistance: 47 }, 0),
+    makeComponent('capacitor', 'c1', 900, 480, { capacitance: 4700 }, 0),
+  ],
+  wires: [
+    wire('bat1', 'b', 'sw1', 'a'),
+    wire('sw1', 'b', 'r1', 'a'),
+    wire('r1', 'b', 'c1', 'a'),
+    wire('c1', 'b', 'bat1', 'a', [
+      { x: 956, y: 560 },
+      { x: 230, y: 560 },
+    ]),
+  ],
+};
+
+export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER, AC_LED, LED_OVERLOAD, RC_CHARGE];
 
 export function cloneExample(id = 'series') {
   const src = EXAMPLES.find((e) => e.id === id) || SERIES;

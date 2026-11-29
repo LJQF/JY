@@ -75,7 +75,7 @@ let pulsePeakVs = 0;
 let pulseToastShown = false;
 
 function hasTransientComponents() {
-  return state.components.some((c) => c.type === 'acSource');
+  return state.components.some((c) => c.type === 'acSource' || c.type === 'capacitor');
 }
 
 function selectedComponentIds(selection = state.selected) {
@@ -178,7 +178,7 @@ function loadState() {
 }
 
 function isUnmodifiedExample(parsed) {
-  if (!['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload'].includes(parsed.id)) return false;
+  if (!['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload', 'rc'].includes(parsed.id)) return false;
   if (parsed.edited) return false;
   if (needsExampleLayoutRefresh(parsed)) return true;
 
@@ -737,7 +737,7 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = ['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload'].indexOf(state.id);
+  const index = ['series', 'measure', 'relay', 'transformer', 'ac', 'acLed', 'ledOverload', 'rc'].indexOf(state.id);
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
   const resetLabel = $('#resetExampleLabel');
   if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
@@ -872,6 +872,7 @@ function propDisplay(prop) {
   if (prop === 'voltage') return { unit: 'V', digits: 1 };
   if (prop === 'frequency') return { unit: 'Hz', digits: 1 };
   if (prop === 'internal') return { unit: 'Ω', digits: 2 };
+  if (prop === 'capacitance') return { unit: 'µF', digits: 0 };
   if (prop === 'ratio') return { unit: '', digits: 1 };
   return { unit: 'Ω', digits: prop === 'value' ? 0 : 0 };
 }
@@ -1028,6 +1029,26 @@ function controlsFor(comp) {
         <div class="inline-note">电压表应并联在被测元件两端，内阻按 1 MΩ 处理。</div>
       </div>`;
     }
+    case 'capacitor': {
+      const uF = Math.max(1, Number(comp.props.capacitance) || 1000);
+      return `<div class="control-block">
+        <div class="control-label"><span>电容值</span><b>${formatNumber(uF, 0)} µF</b></div>
+        <div class="range-with-input">
+          <div class="range-wrap">
+            <input type="range" data-prop="capacitance" min="10" max="10000" step="10" value="${uF}" aria-label="电容值" style="--fill:${pct(uF, 10, 10000)}%" />
+            <div class="range-scale"><span>10 µF</span><span>10000 µF</span></div>
+          </div>
+          <label class="value-editor">
+            <input type="number" data-number-prop="capacitance" min="1" max="10000" step="1" value="${uF}" aria-label="手动输入电容值" />
+            <span>µF</span>
+          </label>
+        </div>
+        <div class="segmented" data-quick="capacitance">
+          ${[100, 470, 1000, 4700].map((x) => `<button type="button" class="${x === uF ? 'is-active' : ''}" data-value="${x}">${x} µF</button>`).join('')}
+        </div>
+        <div class="inline-note">电容在直流稳态相当于开路；接通 / 断开时会充放电。耐压按 ${formatNumber(comp.props.voltageRating, 0)} V 处理。</div>
+      </div>`;
+    }
     case 'resistor': {
       const r = Number(comp.props.resistance) || 10;
       return `<div class="control-block">
@@ -1157,6 +1178,8 @@ function badgesFor(comp) {
         ? `<span class="state-pill off"><i></i>AC · ${formatNumber(comp.props.frequency, 1)} Hz · ${comp.props.hasInternal === false ? '理想' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
         : comp.type === 'ammeter'
           ? `<span class="state-pill off"><i></i>${comp.props.hasInternal === false ? '理想电流表' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
+          : comp.type === 'capacitor'
+            ? `<span class="state-pill off"><i></i>${formatNumber(comp.props.capacitance, 0)} µF · ${formatNumber(comp.props.voltageRating, 0)} V</span>`
       : comp.type === 'relay'
         ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
@@ -1479,6 +1502,12 @@ function noteFor(comp, d) {
   if (comp.type === 'ammeter') {
     return {
       text: `量程 0–${formatNumber(comp.props.range, 1)} A，${comp.props.hasInternal === false ? '理想电流表（内阻 0 Ω）' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}。`,
+      danger: false,
+    };
+  }
+  if (comp.type === 'capacitor') {
+    return {
+      text: `${formatNumber(comp.props.capacitance, 0)} µF 电容，端电压 ${formatNumber(Math.abs(d.u), 2)} V，储能约 ${formatNumber((0.5 * (Number(comp.props.capacitance) || 1000) * 1e-6 * d.u * d.u) * 1000, 2)} mJ。直流稳态相当于开路。`,
       danger: false,
     };
   }
@@ -2363,6 +2392,8 @@ function iconSvg(type) {
       return `<svg viewBox="0 0 48 32"><path d="M3 22h8M37 22h8"/><path d="M13 21h22"/><path d="M16 20V12c0-7 4-10 8-10s8 3 8 10v8"/><path d="M21 21c0 4 6 4 6 0" /><circle cx="27" cy="25" r="2.4"/><path d="M35 8c4 2 5 5 5 8" opacity=".5"/></svg>`;
     case 'resistor':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><rect x="11" y="9" width="26" height="14" rx="2"/><path d="m15 16 3-5 4 10 4-10 4 10 3-5" opacity=".7"/></svg>`;
+    case 'capacitor':
+      return `<svg viewBox="0 0 48 32"><path d="M3 16h15M30 16h15"/><path d="M18 5v22M30 5v22"/></svg>`;
     case 'motor':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v16M16 16h16M18.5 10.5l11 11M29.5 10.5l-11 11" opacity=".55"/><circle cx="24" cy="16" r="2.4"/></svg>`;
     case 'diode':

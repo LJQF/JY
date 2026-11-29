@@ -169,6 +169,7 @@
                 <option value="transformer">变压器与直流</option>
                 <option value="ac">交流变压</option>
                 <option value="acLed">交流点亮 LED</option>
+                <option value="rc">RC 充电</option>
                 <option value="ledOverload">LED 过流烧毁</option>
               </select>
               <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
@@ -474,7 +475,7 @@
           <div class="help-item">
             <span class="help-index">05</span>
             <h3>全屏与扩展元件</h3>
-            <p>按 Shift+F 将整个实验室切换为浏览器全屏。元件库包含交流电源、电阻、电机、二极管、LED、BJT、MOSFET、可控硅、单刀双掷开关、继电器与变压器。通电后 2D 导线上有等间距橙色小点、3D 实物台导线上有黄色光点，沿电流方向流动，显示方向和快慢；交流负半周会自动反向。电池、交流电源和电流表可在属性面板开关内阻并设置阻值。变压器接交流时感应，直流通断瞬间有感应脉冲；LED 等元件超过额定值会烧毁并出现火焰，可在属性面板修复。交流点亮 LED 需串联限流电阻并让峰值超过导通阈值。工具栏可保存 / 打开 JSON 电路，或导出 SVG 原理图。</p>
+            <p>按 Shift+F 将整个实验室切换为浏览器全屏。元件库包含交流电源、电阻、电机、二极管、LED、BJT、MOSFET、可控硅、单刀双掷开关、继电器与变压器。通电后 2D 导线上有等间距橙色小点、3D 实物台导线上有黄色光点，沿电流方向流动，显示方向和快慢；交流负半周会自动反向。电池、交流电源和电流表可在属性面板开关内阻并设置阻值。变压器接交流时感应，直流通断瞬间有感应脉冲；LED 等元件超过额定值会烧毁并出现火焰，可在属性面板修复。交流点亮 LED 需串联限流电阻并让峰值超过导通阈值。电容在直流稳态开路，接通 / 断开时按 RC 时域充放电。工具栏可保存 / 打开 JSON 电路，或导出 SVG 原理图。</p>
           </div>
         </div>
         <div class="help-shortcuts">

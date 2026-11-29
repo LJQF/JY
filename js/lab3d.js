@@ -409,7 +409,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.props?.damaged ? 'damaged' : ''}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'acSource' ? `${c.props.voltage}:${c.props.frequency}` : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.props?.damaged ? 'damaged' : ''}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'acSource' ? `${c.props.voltage}:${c.props.frequency}` : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}:${c.type === 'capacitor' ? c.props.capacitance : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -721,6 +721,8 @@ export class Lab3D {
         return this.makeBell(comp);
       case 'resistor':
         return this.makeResistor(comp);
+      case 'capacitor':
+        return this.makeCapacitor(comp);
       case 'motor':
         return this.makeMotor(comp);
       case 'diode':
@@ -1412,6 +1414,51 @@ export class Lab3D {
         led.material.color.set(d?.engaged ? 0x9af5d9 : 0x26343c);
       },
     };
+  }
+
+  makeCapacitor(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.02, 0.1, 0.62, 3, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x182630, roughness: 0.42, metalness: 0.25 }),
+    );
+    base.position.y = 0.06;
+    base.receiveShadow = true;
+    g.add(base);
+    for (const side of [-1, 1]) this.addPost(g, side * 0.648, 0);
+    const plateMat = new THREE.MeshStandardMaterial({
+      color: 0xbfaeff,
+      emissive: 0x3d2a66,
+      emissiveIntensity: 0.25,
+      roughness: 0.28,
+      metalness: 0.55,
+    });
+    for (const side of [-1, 1]) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.46), plateMat);
+      plate.position.set(side * 0.14, 0.3, 0);
+      plate.castShadow = true;
+      g.add(plate);
+      const lead = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.045), this.mat('steel'));
+      lead.position.set(side * 0.38, 0.3, 0);
+      lead.castShadow = true;
+      g.add(lead);
+    }
+    const tex = this.makeTextTexture(
+      `${Number(comp.props.capacitance) || 1000} µF`,
+      '#d8c9ff',
+      'rgba(8,12,20,.72)',
+      512,
+      96,
+    );
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.62, 0.16),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true }),
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(0, 0.398, 0);
+    g.add(label);
+    return { group: g, update: () => {} };
   }
 
   makeResistor(comp) {

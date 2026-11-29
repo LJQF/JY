@@ -444,6 +444,8 @@ export class Diagram2D {
         return this.bellSymbol(comp);
       case 'resistor':
         return this.resistorSymbol(comp);
+      case 'capacitor':
+        return this.capacitorSymbol(comp);
       case 'motor':
         return this.motorSymbol(comp);
       case 'diode':
@@ -613,6 +615,14 @@ export class Diagram2D {
     </g>`;
   }
 
+  capacitorSymbol(comp) {
+    return `<g>
+      <path d="M -56 0 H -13 M 13 0 H 56" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M -13 -25 V 25 M 13 -25 V 25" stroke="${INK}" stroke-width="4.6" stroke-linecap="round"/>
+      <text x="0" y="-35" text-anchor="middle" class="symbol-note">${formatNum(Number(comp.props.capacitance) || 1000, 0)} µF</text>
+    </g>`;
+  }
+
   resistorSymbol(comp) {
     const r = Number(comp.props.resistance) || 10;
     return `<g>
@@ -748,6 +758,8 @@ export class Diagram2D {
         return d.ringing ? '响铃中' : '待机';
       case 'resistor':
         return `${formatNum(comp.props.resistance, 0)} Ω · ${formatNum(Math.abs(d.i), 2)} A`;
+      case 'capacitor':
+        return `${formatNum(comp.props.capacitance, 0)} µF · ${formatNum(Math.abs(d.u), 2)} V`;
       case 'motor':
         return d.spinning ? `${Math.round(d.rpm || 0)} rpm` : '停转';
       case 'diode':

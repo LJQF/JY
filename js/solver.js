@@ -241,6 +241,12 @@ function solveOnce(components, wires, states) {
         info.elementKind = 'load';
         break;
       }
+      case 'capacitor':
+        info.capacitance = Math.max(1, Number(c.props.capacitance) || 1000) * 1e-6;
+        info.resistance = 1e12;
+        info.elementKind = 'capacitor';
+        addResistor(node('a'), node('b'), info.resistance);
+        break;
       case 'resistor':
         info.resistance = Math.max(Number(c.props.resistance) || 10, 0.05);
         info.elementKind = 'load';
@@ -516,6 +522,10 @@ function attachDerived(components, solved, states) {
       d.color = c.props.color || '#ff5b4d';
     } else if (c.type === 'diode') {
       d.overload = Math.abs(d.i) > 0.8;
+    } else if (c.type === 'capacitor') {
+      d.capacitance = Math.max(1, Number(c.props.capacitance) || 1000) * 1e-6;
+      d.charge = d.capacitance * d.u;
+      d.energy = 0.5 * d.capacitance * d.u * d.u;
     } else if (c.type === 'rheostat') {
       d.overload = Math.abs(d.i) > (Number(c.props.maxA) || 2);
       d.resistance = Math.abs(d.i) > 1e-7 ? Math.abs(d.u / d.i) : Number(c.props.value) || 0;

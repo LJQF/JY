@@ -15,6 +15,7 @@ export class TransientSolver {
     this.time = 0;
     this.prevCurrents = new Map();
     this.ledStates = new Map();
+    this.capVoltages = new Map();
     this.key = '';
   }
 
@@ -22,6 +23,7 @@ export class TransientSolver {
     this.time = 0;
     this.prevCurrents = new Map();
     this.ledStates = new Map();
+    this.capVoltages = new Map();
     this.key = '';
   }
 
@@ -43,8 +45,17 @@ export class TransientSolver {
       this.time = 0;
       this.prevCurrents.clear();
       this.ledStates.clear();
+      this.capVoltages.clear();
     }
-    const result = solveStep(components, wires, this.prevCurrents, this.ledStates, this.time, dt);
+    const result = solveStep(
+      components,
+      wires,
+      this.prevCurrents,
+      this.ledStates,
+      this.capVoltages,
+      this.time,
+      dt,
+    );
     this.time += dt;
     for (const [id, currents] of Object.entries(result.transformerCurrents || {})) {
       this.prevCurrents.set(id, currents);
@@ -53,7 +64,7 @@ export class TransientSolver {
   }
 }
 
-function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
+function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time, dt) {
   const uf = new UnionFind();
   const compMap = new Map(components.map((c) => [c.id, c]));
   for (const c of components) {
@@ -195,6 +206,20 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
           : Math.max(Math.min(max, Number(comp.props.value) || 0), 0.03);
         info.elementKind = 'load';
         addResistor(node('a'), node('b'), info.resistance);
+        break;
+      }
+      case 'capacitor': {
+        const capacitance = Math.max(1, Number(comp.props.capacitance) || 1000) * 1e-6;
+        const g = capacitance / Math.max(dt, 1e-9);
+        info.capacitance = capacitance;
+        info.g = g;
+        info.vPrev = Number(capVoltages.get(comp.id)) || 0;
+        info.elementKind = 'capacitor';
+        addResistor(node('a'), node('b'), 1 / g);
+        const aNode = node('a');
+        const bNode = node('b');
+        if (aNode !== undefined && getMi(aNode) >= 0) rhs[getMi(aNode)] += g * info.vPrev;
+        if (bNode !== undefined && getMi(bNode) >= 0) rhs[getMi(bNode)] -= g * info.vPrev;
         break;
       }
       case 'resistor':
@@ -354,6 +379,17 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
       item.spdt = info.spdt;
       item.va = v('a');
       item.vb = v(target);
+    } else if (comp.type === 'capacitor') {
+      const u = v('a') - v('b');
+      const i = info.g * (u - info.vPrev);
+      item.u = u;
+      item.i = i;
+      item.p = u * i;
+      item.capacitance = info.capacitance;
+      item.charge = info.capacitance * u;
+      item.energy = 0.5 * info.capacitance * u * u;
+      item.va = v('a');
+      item.vb = v('b');
     } else if (comp.type === 'diode' || comp.type === 'led') {
       const u = v('a') - v('b');
       const i = u / (info.resistance || 1);
@@ -410,6 +446,11 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
   }
 
   for (const comp of components) {
+    if (comp.type === 'capacitor') {
+      const item = byId[comp.id];
+      if (item) capVoltages.set(comp.id, item.u);
+      continue;
+    }
     if (comp.type !== 'diode' && comp.type !== 'led') continue;
     const info = elementInfo.get(comp.id);
     const item = byId[comp.id];
