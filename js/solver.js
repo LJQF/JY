@@ -293,8 +293,8 @@ function solveOnce(components, wires, states) {
         info.vf = Math.max(0, Number(c.props.vf) || (c.type === 'led' ? 1.8 : 0.65));
         info.ron = Math.max(Number(c.props.ron) || 2, 0.05);
         info.roff = Math.max(Number(c.props.roff) || 5e7, 1e4);
-        info.resistance = info.damaged ? 1e9 : info.on ? info.ron : info.roff;
-        addResistor(node('a'), node('b'), info.resistance);
+        info.resistance = info.on ? info.ron : info.roff;
+        if (!info.damaged) addResistor(node('a'), node('b'), info.resistance);
         info.elementKind = c.type;
         break;
       }
@@ -368,7 +368,7 @@ function solveOnce(components, wires, states) {
       ['bulb', 'rheostat', 'resistor', 'motor', 'bell'].includes(c.type)
     ) {
       info.damaged = true;
-      info.resistance = 1e9;
+      info.resistance = 0;
     }
     if (
       ['bulb', 'rheostat', 'resistor', 'motor', 'ammeter', 'voltmeter', 'bell'].includes(c.type) &&
@@ -539,6 +539,13 @@ function solveOnce(components, wires, states) {
       const resistance = info.resistance;
       item.i = resistance ? item.u / resistance : 0;
       item.p = item.u * item.i;
+    }
+    if (info.damaged) {
+      item.u = 0;
+      item.i = 0;
+      item.p = 0;
+      item.va = 0;
+      item.vb = 0;
     }
     byId[c.id] = item;
   }

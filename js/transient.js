@@ -224,11 +224,9 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
       }
       case 'rheostat': {
         const max = Number(comp.props.maxR) || 20;
-        info.resistance = info.damaged
-          ? 1e9
-          : Math.max(Math.min(max, Number(comp.props.value) || 0), 0.03);
+        info.resistance = Math.max(Math.min(max, Number(comp.props.value) || 0), 0.03);
         info.elementKind = 'load';
-        addResistor(node('a'), node('b'), info.resistance);
+        if (!info.damaged) addResistor(node('a'), node('b'), info.resistance);
         break;
       }
       case 'capacitor': {
@@ -249,11 +247,9 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
       case 'bulb':
       case 'motor':
       case 'bell':
-        info.resistance = info.damaged
-          ? 1e9
-          : Math.max(Number(comp.props.resistance) || (comp.type === 'bulb' ? 8.33 : 10), 0.05);
+        info.resistance = Math.max(Number(comp.props.resistance) || (comp.type === 'bulb' ? 8.33 : 10), 0.05);
         info.elementKind = 'load';
-        addResistor(node('a'), node('b'), info.resistance);
+        if (!info.damaged) addResistor(node('a'), node('b'), info.resistance);
         break;
       case 'diode':
       case 'led': {
@@ -262,8 +258,8 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
         info.roff = Math.max(Number(comp.props.roff) || 5e7, 1e4);
         info.maxA = Math.max(0.001, Number(comp.props.maxA) || (comp.type === 'led' ? 0.02 : 0.05));
         info.on = info.damaged ? false : !!ledStates.get(comp.id);
-        info.resistance = info.damaged ? 1e9 : info.on ? info.ron : info.roff;
-        addResistor(node('a'), node('b'), info.resistance);
+        info.resistance = info.on ? info.ron : info.roff;
+        if (!info.damaged) addResistor(node('a'), node('b'), info.resistance);
         info.elementKind = comp.type;
         break;
       }
@@ -487,6 +483,13 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
       item.va = v('a');
       item.vb = v('b');
       item.u = item.va - item.vb;
+    }
+    if (info.damaged) {
+      item.u = 0;
+      item.i = 0;
+      item.p = 0;
+      item.va = 0;
+      item.vb = 0;
     }
     byId[comp.id] = item;
   }
