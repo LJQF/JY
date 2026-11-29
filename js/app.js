@@ -956,7 +956,7 @@ function controlsFor(comp) {
       return `<div class="control-block">
         <div class="control-label"><span>点动开关</span><b>${nc ? '常闭 NC' : '常开 NO'}</b></div>
         <div class="control-label" style="margin-top:12px"><span>当前状态</span><b id="buttonState">—</b></div>
-        <div class="inline-note">在 2D 图或 3D 实物台上按住元件：${nc ? '常闭触点断开，松开后恢复闭合。' : '常开触点闭合，松开后恢复断开。'} 单击也会触发一次约 0.35 秒的点动动画。</div>
+        <div class="inline-note">在 2D 图上按住按钮帽；拖元件本体可以移动位置。3D 实物台直接按住开关。${nc ? '常闭触点向下顶开，松开后恢复闭合。' : '常开触点向下压合，松开后恢复断开。'} 单击按钮帽也会触发一次约 0.35 秒的点动动画。</div>
       </div>`;
     }
     case 'pushButton4': {
@@ -2238,6 +2238,8 @@ function bindMomentaryButtons() {
       if (!el) return;
       const comp = state.components.find((c) => c.id === el.dataset.comp);
       if (!comp || !isMomentaryType(comp.type)) return;
+      // Only the actuator cap is momentary; dragging the body still moves the component.
+      if (!event.target.closest?.('.pb-press-hit, .pb-cap, .pb-stem, .pb-press-ring')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       heldMomentary = { id: comp.id, pointerId: event.pointerId, started: performance.now() };

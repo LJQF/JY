@@ -912,7 +912,7 @@ export class Lab3D {
         cap.material.emissiveIntensity += (glowTarget - cap.material.emissiveIntensity) * 0.24;
         levers.forEach((lever, index) => {
           const closed = combined ? (index === 0 ? d?.noClosed : d?.ncClosed) : d?.closed;
-          const target = closed ? 0 : index === 1 ? -0.28 : 0.28;
+          const target = closed ? 0 : 0.3;
           lever.rotation.z += (target - lever.rotation.z) * 0.35;
         });
       },

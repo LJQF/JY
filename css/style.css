@@ -1246,36 +1246,14 @@ body[data-view="3d"] .tool-3d {
   transform: translateY(7px);
 }
 
-.pb-lever {
-  transition: opacity 0.08s ease;
+.pb-moving-lever {
+  transform-box: fill-box;
+  transform-origin: left center;
+  transition: transform 0.16s cubic-bezier(0.22, 0.9, 0.28, 1);
 }
 
-.type-pushButtonNO .pb-lever-open,
-.type-pushButtonNC .pb-lever-closed,
-.push-button4-symbol .pb-no-open,
-.push-button4-symbol .pb-nc-closed {
-  opacity: 1;
-}
-
-.type-pushButtonNO .pb-lever-closed,
-.type-pushButtonNC .pb-lever-open,
-.push-button4-symbol .pb-no-closed,
-.push-button4-symbol .pb-nc-open {
-  opacity: 0;
-}
-
-.type-pushButtonNO.is-pressed .pb-lever-open,
-.type-pushButtonNC.is-pressed .pb-lever-closed,
-.push-button4-symbol.is-pressed .pb-no-open,
-.push-button4-symbol.is-pressed .pb-nc-closed {
-  opacity: 0;
-}
-
-.type-pushButtonNO.is-pressed .pb-lever-closed,
-.type-pushButtonNC.is-pressed .pb-lever-open,
-.push-button4-symbol.is-pressed .pb-no-closed,
-.push-button4-symbol.is-pressed .pb-nc-open {
-  opacity: 1;
+.pb-press-hit {
+  cursor: pointer;
 }
 
 .pb-press-ring {

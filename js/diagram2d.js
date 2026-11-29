@@ -543,12 +543,12 @@ export class Diagram2D {
   pushButtonSymbol(comp) {
     const nc = comp.type === 'pushButtonNC';
     return `<g class="push-button-symbol ${comp.props.pressed ? 'is-pressed' : ''}">
+      <circle class="pb-press-hit" cx="0" cy="-34" r="30" fill="transparent" pointer-events="all"/>
       <circle class="pb-press-ring" cx="0" cy="-34" r="22" fill="none" stroke="#ffb43c" stroke-width="2" opacity="0"/>
       <path d="M -60 0 H -24 M 24 0 H 60" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
       <circle cx="-24" cy="0" r="3.2" fill="${INK}"/>
       <circle cx="24" cy="0" r="3.2" fill="${INK}"/>
-      <path class="pb-lever pb-lever-open" d="M -22 0 L 22 -16" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
-      <path class="pb-lever pb-lever-closed" d="M -22 0 H 22" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path class="pb-lever pb-moving-lever" d="M -22 0 H 22" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
       <path class="pb-stem" d="M 0 -16 V -28" stroke="${INK}" stroke-width="2.2"/>
       <rect class="pb-cap" x="-15" y="-40" width="30" height="11" rx="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.7"/>
       <text x="0" y="-48" text-anchor="middle" class="symbol-note">${nc ? 'NC' : 'NO'}</text>
@@ -560,10 +560,10 @@ export class Diagram2D {
       <path d="M -82 ${y} H -32 M 32 ${y} H 82" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
       <circle cx="-32" cy="${y}" r="3.2" fill="${INK}"/>
       <circle cx="32" cy="${y}" r="3.2" fill="${INK}"/>
-      <path class="pb-lever pb-${prefix}-open" d="M -30 ${y} L 30 ${y - 14}" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
-      <path class="pb-lever pb-${prefix}-closed" d="M -30 ${y} H 30" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <path class="pb-lever pb-moving-lever pb-${prefix}-lever" d="M -30 ${y} H 30" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
       <text x="0" y="${y - 21}" text-anchor="middle" class="symbol-note">${label}</text>`;
     return `<g class="push-button-symbol push-button4-symbol ${comp.props.pressed ? 'is-pressed' : ''}">
+      <circle class="pb-press-hit" cx="0" cy="-58" r="32" fill="transparent" pointer-events="all"/>
       <circle class="pb-press-ring" cx="0" cy="-58" r="25" fill="none" stroke="#ffb43c" stroke-width="2" opacity="0"/>
       <rect x="-72" y="-51" width="144" height="102" rx="12" fill="none" stroke="${INK}" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.65"/>
       ${contact(-30, 'NO', 'no')}
@@ -883,21 +883,17 @@ export class Diagram2D {
         const stem = g.querySelector('.pb-stem');
         if (cap) cap.style.transform = pressed ? 'translateY(7px)' : 'translateY(0)';
         if (stem) stem.style.transform = pressed ? 'translateY(7px)' : 'translateY(0)';
-        const setLever = (selector, visible) => {
+        const setLever = (selector, angle) => {
           const lever = g.querySelector(selector);
-          if (lever) lever.style.opacity = visible ? '1' : '0';
+          if (lever) lever.style.transform = `rotate(${angle}deg)`;
         };
         if (c.type === 'pushButtonNO') {
-          setLever('.pb-lever-open', !pressed);
-          setLever('.pb-lever-closed', pressed);
+          setLever('.pb-moving-lever', pressed ? 0 : -18);
         } else if (c.type === 'pushButtonNC') {
-          setLever('.pb-lever-open', pressed);
-          setLever('.pb-lever-closed', !pressed);
+          setLever('.pb-moving-lever', pressed ? 18 : 0);
         } else {
-          setLever('.pb-no-open', !pressed);
-          setLever('.pb-no-closed', pressed);
-          setLever('.pb-nc-open', pressed);
-          setLever('.pb-nc-closed', !pressed);
+          setLever('.pb-no-lever', pressed ? 0 : -18);
+          setLever('.pb-nc-lever', pressed ? 18 : 0);
         }
       }
       g.classList.toggle('is-overload', !!d.overload);
