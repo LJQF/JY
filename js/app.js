@@ -466,11 +466,19 @@ function normalizeRelayAuxiliaries() {
   const relays = state.components.filter((c) => c.type === 'relay');
   const auxes = state.components.filter((c) => c.type === 'relayAux');
   if (!auxes.length) return;
+  const order = new Map(state.components.map((c, index) => [c.id, index]));
   for (const aux of auxes) {
     let relay = relays.find((r) => r.id === aux.props.relayId) || null;
     if (relay) {
-      const distance = Math.hypot(aux.x - relay.x, aux.y - relay.y);
-      if (distance > 250) {
+      const relayDistance = Math.hypot(aux.x - relay.x, aux.y - relay.y);
+      const bankNeighbours = auxes.filter(
+        (a) => a !== aux && a.props.relayId === relay.id,
+      );
+      const nearestNeighbour = bankNeighbours.reduce((best, other) => {
+        const distance = Math.hypot(aux.x - other.x, aux.y - other.y);
+        return Math.min(best, distance);
+      }, Infinity);
+      if (relayDistance > 260 && nearestNeighbour > 260) {
         aux.props.relayId = null;
         relay = null;
       }
@@ -492,7 +500,7 @@ function normalizeRelayAuxiliaries() {
     }
     if (!relay) aux.props.relayId = null;
   }
-  // A new aux module may be dropped beside an existing aux bank rather than beside the relay body.
+  // Modules dropped around an existing bank attach to the same relay.
   for (let pass = 0; pass < auxes.length; pass++) {
     let attached = false;
     for (const aux of auxes.filter((a) => !a.props.relayId)) {
@@ -516,15 +524,15 @@ function normalizeRelayAuxiliaries() {
   for (const relay of relays) {
     const bank = auxes
       .filter((a) => a.props.relayId === relay.id)
-      .sort((a, b) => a.x - b.x || a.id.localeCompare(b.id));
+      .sort((a, b) => (order.get(a.id) || 0) - (order.get(b.id) || 0));
     if (!bank.length) continue;
-    let cursor =
-      relay.x + TYPES.relay.w / 2 + TYPES.relayAux.w / 2 + 12;
+    let cursorY =
+      relay.y - TYPES.relay.h / 2 - TYPES.relayAux.h / 2 - 14;
     for (const aux of bank) {
-      aux.x = cursor;
-      aux.y = relay.y;
+      aux.x = relay.x;
+      aux.y = cursorY;
       aux.rot = relay.rot;
-      cursor += TYPES.relayAux.w + 8;
+      cursorY -= TYPES.relayAux.h + 8;
     }
   }
 }
@@ -1220,7 +1228,7 @@ function controlsFor(comp) {
         <div class="control-label"><span>辅助触点</span><b>SPDT · COM / NO / NC</b></div>
         <div class="control-label" style="margin-top:10px"><span>联动继电器</span><b>${relay ? relay.id.slice(-4).toUpperCase() : '未连接'}</b></div>
         <div class="control-label" style="margin-top:8px"><span>当前状态</span><b id="auxState">—</b></div>
-        <div class="inline-note">把辅助触点拖到继电器附近会自动吸附并合成一组；继续添加会自动向右堆叠，可无限增加触点组。</div>
+        <div class="inline-note">把辅助触点拖到继电器附近会自动吸附到继电器上方；继续添加会向上堆叠，可无限增加触点组。</div>
       </div>`;
     }
     case 'relay':
