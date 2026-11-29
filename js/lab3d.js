@@ -1541,7 +1541,7 @@ export class Lab3D {
   makeRelayAux(comp) {
     const g = new THREE.Group();
     const base = new THREE.Mesh(
-      new RoundedBoxGeometry(1.58, 0.12, 0.88, 4, 0.05),
+      new RoundedBoxGeometry(2.9, 0.12, 1.28, 4, 0.06),
       new THREE.MeshStandardMaterial({ color: 0x172630, roughness: 0.42, metalness: 0.3 }),
     );
     base.position.y = 0.06;

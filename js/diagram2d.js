@@ -108,6 +108,7 @@ export class Diagram2D {
     for (const c of s.components) parts.push(this.componentMarkup(c, selected));
     parts.push('</g>');
     parts.push(`<g class="label-layer">${this.labelsMarkup()}</g>`);
+    parts.push(`<g class="relay-bank-layer" pointer-events="none">${this.relayBankFramesMarkup()}</g>`);
     parts.push('<g class="overlay-layer">');
     const selectedIds = selectedComponentIds(selected);
     if (selectedIds.length === 1) {
@@ -165,6 +166,45 @@ export class Diagram2D {
       <rect x="0" y="0" width="${BOARD.w}" height="${BOARD.h}" rx="20" fill="url(#gridMajor)"/>
       <rect x="14" y="14" width="${BOARD.w - 28}" height="${BOARD.h - 28}" rx="14" fill="none" stroke="#b9ad94" stroke-width="1" stroke-dasharray="1 7" opacity="0.55"/>
     `;
+  }
+
+  relayBankFramesMarkup() {
+    if (!this.state) return '';
+    const relays = this.state.components.filter((c) => c.type === 'relay');
+    const frames = [];
+    for (const relay of relays) {
+      const auxes = this.state.components.filter(
+        (c) => c.type === 'relayAux' && c.props.relayId === relay.id,
+      );
+      if (!auxes.length) continue;
+      const items = [relay, ...auxes];
+      const bounds = items.map((c) => componentBounds(c));
+      const left = Math.min(...bounds.map((b) => b.x)) - 10;
+      const top = Math.min(...bounds.map((b) => b.y)) - 10;
+      const right = Math.max(...bounds.map((b) => b.x + b.w)) + 10;
+      const bottom = Math.max(...bounds.map((b) => b.y + b.h)) + 10;
+      const unlocked = (this.state.unlockedBanks || []).includes(relay.id);
+      const ordered = items
+        .map((c) => ({ c, b: componentBounds(c) }))
+        .sort((a, b) => a.b.y - b.b.y);
+      const connectors = [];
+      for (let i = 0; i < ordered.length - 1; i++) {
+        const a = ordered[i].b;
+        const b = ordered[i + 1].b;
+        const gapTop = Math.min(a.y + a.h, b.y + b.h);
+        const gapBottom = Math.max(a.y, b.y);
+        const y = (a.y + a.h + b.y) / 2;
+        connectors.push(
+          `<rect x="${left + 10}" y="${y - 3}" width="${right - left - 20}" height="6" rx="3" fill="${unlocked ? 'rgba(240,180,92,.18)' : 'rgba(132,184,255,.16)'}" stroke="${unlocked ? '#d9a45b' : '#84b8ff'}" stroke-width="1"/>`,
+        );
+      }
+      frames.push(`<g class="relay-bank-frame ${unlocked ? 'is-unlocked' : ''}">
+        <rect x="${left}" y="${top}" width="${right - left}" height="${bottom - top}" rx="18" fill="rgba(132,184,255,.035)" stroke="${unlocked ? '#d9a45b' : '#84b8ff'}" stroke-width="${unlocked ? 2 : 1.6}" stroke-dasharray="${unlocked ? '7 5' : 'none'}" opacity="0.82"/>
+        ${connectors.join('')}
+        <text x="${left + 12}" y="${top - 8}" fill="${unlocked ? '#b98543' : '#5c8ec9'}" font-family="var(--mono), monospace" font-size="9" letter-spacing="0.06em">${relay.id.slice(-4).toUpperCase()} · ${auxes.length + 1} 组${unlocked ? ' · 已展开' : ''}</text>
+      </g>`);
+    }
+    return frames.join('');
   }
 
   boardFurniture() {
@@ -635,15 +675,15 @@ export class Diagram2D {
   relayAuxSymbol(comp) {
     const label = comp.props.relayId ? comp.props.relayId.slice(-4).toUpperCase() : 'AUX';
     return `<g>
-      <rect x="-58" y="-50" width="116" height="100" rx="12" fill="none" stroke="${INK}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.7"/>
-      <path d="M -72 0 H -58 M 58 -38 H 72 M 58 38 H 72" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
-      <circle cx="-58" cy="0" r="3" fill="${INK}"/>
-      <circle cx="58" cy="-38" r="3" fill="${INK}"/>
-      <circle cx="58" cy="38" r="3" fill="${INK}"/>
-      <path class="aux-path aux-path-nc" d="M -58 0 L 58 38" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
-      <path class="aux-path aux-path-no" d="M -58 0 L 58 -38" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
-      <text x="0" y="-33" text-anchor="middle" class="symbol-note">${label}</text>
-      <text x="0" y="58" text-anchor="middle" class="symbol-note">AUX</text>
+      <rect x="-80" y="-62" width="160" height="124" rx="12" fill="none" stroke="${INK}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.7"/>
+      <path d="M -88 0 H -60 M 60 -42 H 88 M 60 42 H 88" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="-60" cy="0" r="3" fill="${INK}"/>
+      <circle cx="60" cy="-42" r="3" fill="${INK}"/>
+      <circle cx="60" cy="42" r="3" fill="${INK}"/>
+      <path class="aux-path aux-path-nc" d="M -60 0 L 60 42" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <path class="aux-path aux-path-no" d="M -60 0 L 60 -42" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <text x="0" y="-42" text-anchor="middle" class="symbol-note">${label}</text>
+      <text x="0" y="70" text-anchor="middle" class="symbol-note">AUX</text>
     </g>`;
   }
 
@@ -1001,7 +1041,13 @@ export class Diagram2D {
     );
     this.svg.addEventListener('dblclick', (e) => {
       if (!this.state) return;
-      if (e.target.closest?.('.component') || e.target.closest?.('.terminal') || e.target.closest?.('[data-wire]')) return;
+      const compEl = e.target.closest?.('.component');
+      if (compEl) {
+        e.preventDefault();
+        this.options.onDoubleClickComponent?.(compEl.dataset.comp);
+        return;
+      }
+      if (e.target.closest?.('.terminal') || e.target.closest?.('[data-wire]')) return;
       this.zoomBy(1.6, { clientX: e.clientX, clientY: e.clientY });
     });
   }
@@ -1067,8 +1113,15 @@ export class Diagram2D {
       if (!comp) return;
       e.preventDefault();
       const selectedIds = selectedComponentIds(this.state.selected);
-      const group = selectedIds.includes(comp.id) && selectedIds.length > 1 ? selectedIds : null;
+      const bankIds = this.options.bankIdsFor?.(comp.id) || [];
+      const group =
+        bankIds.length > 1
+          ? bankIds
+          : selectedIds.includes(comp.id) && selectedIds.length > 1
+            ? selectedIds
+            : null;
       if (group) {
+        if (bankIds.length > 1) this.options.onSelect?.({ kind: 'multi', ids: bankIds });
         const origins = {};
         for (const id of group) {
           const item = this.state.components.find((c) => c.id === id);

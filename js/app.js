@@ -106,12 +106,15 @@ function init() {
   $('#soundBtn').setAttribute('aria-pressed', 'true');
   diagram = new Diagram2D(svg, {
     onSelect: (selection) => {
-      state.selected = selection;
-      diagram.setSelection(selection);
+      const normalized = normalizeBankSelection(selection);
+      state.selected = normalized;
+      diagram.setSelection(normalized);
       renderInspector();
-      if (lab3d) lab3d.setSelected(selectionFor3D(selection));
-      if (selection?.kind === 'multi' && canvasFocus) ensureFocusInspector();
+      if (lab3d) lab3d.setSelected(selectionFor3D(normalized));
+      if (normalized?.kind === 'multi' && canvasFocus) ensureFocusInspector();
     },
+    bankIdsFor: (id) => relayBankIdsForComponent(id),
+    onDoubleClickComponent: (id) => toggleRelayBankUnlock(id),
     onCommit: (reason) => commit(reason),
     onLiveChange: () => {
       simulateNow();
@@ -232,6 +235,7 @@ function normalizeState(input) {
     components: Array.isArray(input.components) ? input.components : [],
     wires: Array.isArray(input.wires) ? input.wires : [],
     selected: null,
+    unlockedBanks: [],
     mode: 'select',
     edited: input.edited === true,
   };
@@ -463,6 +467,60 @@ function buildPalette() {
   }
 }
 
+function relayBankIdsForComponent(id) {
+  const comp = state.components.find((c) => c.id === id);
+  if (!comp) return [];
+  let relay = comp.type === 'relay' ? comp : null;
+  if (comp.type === 'relayAux') {
+    relay = state.components.find(
+      (c) => c.type === 'relay' && c.id === comp.props.relayId,
+    ) || null;
+  }
+  if (!relay) return [comp.id];
+  const auxes = state.components.filter(
+    (c) => c.type === 'relayAux' && c.props.relayId === relay.id,
+  );
+  if (!auxes.length) return [relay.id];
+  if ((state.unlockedBanks || []).includes(relay.id)) return [comp.id];
+  return [relay.id, ...auxes.map((a) => a.id)];
+}
+
+function normalizeBankSelection(selection) {
+  if (!selection || selection.kind !== 'component') return selection;
+  const ids = relayBankIdsForComponent(selection.id);
+  return ids.length > 1 ? { kind: 'multi', ids } : selection;
+}
+
+function toggleRelayBankUnlock(id) {
+  const comp = state.components.find((c) => c.id === id);
+  if (!comp) return;
+  let relay = comp.type === 'relay' ? comp : null;
+  if (comp.type === 'relayAux') {
+    relay = state.components.find(
+      (c) => c.type === 'relay' && c.id === comp.props.relayId,
+    ) || null;
+  }
+  if (!relay) return;
+  const auxes = state.components.filter(
+    (c) => c.type === 'relayAux' && c.props.relayId === relay.id,
+  );
+  if (!auxes.length) return;
+  state.unlockedBanks = state.unlockedBanks || [];
+  const unlocked = state.unlockedBanks.includes(relay.id);
+  if (unlocked) {
+    state.unlockedBanks = state.unlockedBanks.filter((x) => x !== relay.id);
+    state.selected = { kind: 'multi', ids: [relay.id, ...auxes.map((a) => a.id)] };
+    showToast('继电器与辅助触点已重新合并');
+  } else {
+    state.unlockedBanks.push(relay.id);
+    state.selected = { kind: 'component', id: comp.id };
+    showToast('已展开，可单独选择继电器和辅助触点');
+  }
+  diagram.render();
+  diagram.setSelection(state.selected);
+  renderInspector();
+}
+
 function normalizeRelayAuxiliaries() {
   const relays = state.components.filter((c) => c.type === 'relay');
   const auxes = state.components.filter((c) => c.type === 'relayAux');
@@ -548,6 +606,12 @@ function addComponent(type, x, y, props = {}) {
   diagram.setMode('select', false);
   setTool('select', true, false);
   commit('add');
+  const bank = relayBankIdsForComponent(id);
+  if (bank.length > 1) {
+    state.selected = { kind: 'multi', ids: bank };
+    diagram.setSelection(state.selected);
+    renderInspector();
+  }
   diagram.focusComponent(id);
   showToast(`已添加 ${TYPES[type].label}`);
 }
