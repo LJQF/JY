@@ -688,8 +688,12 @@ function queueSimulation() {
 
 function updateReadings() {
   if (!sim) return;
-  $('#mainCurrent').textContent = formatCurrent(sim.mainCurrent);
-  $('#sourceVoltage').textContent = sim.hasBattery ? formatNumber(sim.sourceVoltage, 2) : '—';
+  const displayedCurrent =
+    sim.hasAc && Number.isFinite(sim.mainCurrentSigned) ? sim.mainCurrentSigned : sim.mainCurrent;
+  $('#mainCurrent').textContent = formatCurrent(displayedCurrent);
+  $('#sourceVoltage').textContent = sim.hasBattery
+    ? formatNumber(sim.hasAc && Number.isFinite(sim.sourceVoltageSigned) ? sim.sourceVoltageSigned : sim.sourceVoltage, 2)
+    : '—';
   $('#loadPower').textContent = formatNumber(sim.loadPower, 2);
   $('#equivalentR').textContent = sim.equivalentR > 0 ? formatNumber(sim.equivalentR, 1) : '—';
 
