@@ -339,6 +339,19 @@ function solveOnce(components, wires, states) {
         info.elementKind = 'relay';
         break;
       }
+      case 'relayAux': {
+        const relay =
+          components.find((x) => x.type === 'relay' && x.id === c.props.relayId) ||
+          (components.filter((x) => x.type === 'relay').length === 1
+            ? components.find((x) => x.type === 'relay')
+            : null);
+        info.relayId = relay?.id || null;
+        info.engaged = relay ? !!states[relay.id] : false;
+        info.contactPath = info.engaged ? 'no' : 'nc';
+        if (relay) addResistor(node('com'), node(info.contactPath), CONTACT_R);
+        info.elementKind = 'relayAux';
+        break;
+      }
       case 'bell':
         info.resistance = Math.max(Number(c.props.resistance) || 18, 0.1);
         info.elementKind = 'load';
@@ -432,6 +445,17 @@ function solveOnce(components, wires, states) {
       item.dcBlocked = true;
       item.va = v('p1');
       item.vb = v('p2');
+    } else if (c.type === 'relayAux') {
+      const target = info.contactPath === 'no' ? 'no' : 'nc';
+      const u = v('com') - v(target);
+      item.u = u;
+      item.i = info.relayId ? u / CONTACT_R : 0;
+      item.p = u * item.i;
+      item.engaged = !!info.engaged;
+      item.contactPath = info.contactPath;
+      item.relayId = info.relayId;
+      item.va = v('com');
+      item.vb = v(target);
     } else if (c.type === 'relay') {
       const coilU = v('c0') - v('c1');
       const coilI = coilU / info.coilR;
@@ -591,6 +615,9 @@ function attachDerived(components, solved, states) {
       d.range = Number(c.props.range) || (c.type === 'ammeter' ? 0.6 : 3);
       d.inRange = reading <= d.range * 1.001;
       d.overRange = reading > d.range;
+    } else if (c.type === 'relayAux') {
+      d.engaged = !!d.engaged;
+      d.contactPath = d.contactPath || 'nc';
     } else if (c.type === 'relay') {
       d.engaged = !!states[c.id];
       d.coilI = Math.abs(d.i);

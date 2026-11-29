@@ -349,6 +349,15 @@ export class Diagram2D {
     let points;
     if (Array.isArray(wire.via) && wire.via.length) {
       points = [p0, q0, ...wire.via.map((v) => ({ x: v.x, y: v.y })), q1, p1];
+    } else if (a.id === b.id) {
+      // A deliberate short across the same component routes around the body.
+      if (Math.abs(n0.x) > 0.5 && Math.abs(n1.x) > 0.5) {
+        const yOuter = Math.min(p0.y, p1.y, a.y - (TYPES[a.type].h || 80) / 2) - 56;
+        points = [p0, q0, { x: q0.x, y: yOuter }, { x: q1.x, y: yOuter }, q1, p1];
+      } else {
+        const xOuter = Math.max(p0.x, p1.x, a.x + (TYPES[a.type].w || 100) / 2) + 56;
+        points = [p0, q0, { x: xOuter, y: q0.y }, { x: xOuter, y: q1.y }, q1, p1];
+      }
     } else {
       points = [p0, q0];
       const dx = q1.x - q0.x;
@@ -448,6 +457,8 @@ export class Diagram2D {
         return this.meterSymbol(comp, 'V');
       case 'relay':
         return this.relaySymbol(comp);
+      case 'relayAux':
+        return this.relayAuxSymbol(comp);
       case 'transformer':
         return this.transformerSymbol(comp);
       case 'bell':
@@ -618,6 +629,21 @@ export class Diagram2D {
       <text x="0" y="22" text-anchor="middle" class="symbol-note">${range} ${letter === 'A' ? 'A' : 'V'} DC</text>
       <text x="-21" y="-14" text-anchor="middle" class="polarity">+</text>
       <text x="21" y="-14" text-anchor="middle" class="polarity">−</text>
+    </g>`;
+  }
+
+  relayAuxSymbol(comp) {
+    const label = comp.props.relayId ? comp.props.relayId.slice(-4).toUpperCase() : 'AUX';
+    return `<g>
+      <rect x="-58" y="-50" width="116" height="100" rx="12" fill="none" stroke="${INK}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.7"/>
+      <path d="M -72 0 H -58 M 58 -38 H 72 M 58 38 H 72" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="-58" cy="0" r="3" fill="${INK}"/>
+      <circle cx="58" cy="-38" r="3" fill="${INK}"/>
+      <circle cx="58" cy="38" r="3" fill="${INK}"/>
+      <path class="aux-path aux-path-nc" d="M -58 0 L 58 38" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <path class="aux-path aux-path-no" d="M -58 0 L 58 -38" fill="none" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <text x="0" y="-33" text-anchor="middle" class="symbol-note">${label}</text>
+      <text x="0" y="58" text-anchor="middle" class="symbol-note">AUX</text>
     </g>`;
   }
 
@@ -809,6 +835,8 @@ export class Diagram2D {
         return `${formatNum(comp.props.resistance, 0)} Ω · ${formatNum(Math.abs(d.i), 2)} A`;
       case 'capacitor':
         return `${formatNum(comp.props.capacitance, 0)} µF · ${formatNum(Math.abs(d.u), 2)} V`;
+      case 'relayAux':
+        return d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
       case 'motor':
         return d.spinning ? `${Math.round(d.rpm || 0)} rpm` : '停转';
       case 'diode':
@@ -875,6 +903,13 @@ export class Diagram2D {
       if (c.type === 'motor') g.classList.toggle('is-spinning', !!d.spinning);
       if (['diode', 'npn', 'pnp', 'mosfet', 'scr'].includes(c.type)) {
         g.classList.toggle('is-on', !!d.on);
+      }
+      if (c.type === 'relayAux') {
+        g.classList.toggle('is-engaged', !!d.engaged);
+        const no = g.querySelector('.aux-path-no');
+        const nc = g.querySelector('.aux-path-nc');
+        if (no) no.style.opacity = d.engaged ? '1' : '0';
+        if (nc) nc.style.opacity = d.engaged ? '0' : '1';
       }
       if (['pushButtonNO', 'pushButtonNC', 'pushButton4'].includes(c.type)) {
         const pressed = !!c.props.pressed;
@@ -1336,10 +1371,7 @@ export class Diagram2D {
     }
     const a = this.pending;
     const b = { c: compId, t: termId };
-    if (a.c === b.c) {
-      this.options.onToast?.('同一元件的两个接线柱不能直接短接');
-      return;
-    }
+    if (a.c === b.c && a.t === b.t) return;
     const exists = this.state.wires.some(
       (w) =>
         (w.a.c === a.c && w.a.t === a.t && w.b.c === b.c && w.b.t === b.t) ||

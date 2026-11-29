@@ -304,6 +304,7 @@ function applySnapshot(raw, keepSelection = true) {
 
 function commit(reason = 'change') {
   const previousSim = sim;
+  normalizeRelayAuxiliaries();
   state.edited = true;
   const current = snapshot();
   if (current !== lastSnapshot) {
@@ -458,6 +459,73 @@ function buildPalette() {
       defaultSwitchType = switchSelect.value === 'spdt' ? 'spdt' : 'spst';
       showToast(`新建开关：${defaultSwitchType === 'spdt' ? '单刀双掷' : '单刀单掷'}`);
     });
+  }
+}
+
+function normalizeRelayAuxiliaries() {
+  const relays = state.components.filter((c) => c.type === 'relay');
+  const auxes = state.components.filter((c) => c.type === 'relayAux');
+  if (!auxes.length) return;
+  for (const aux of auxes) {
+    let relay = relays.find((r) => r.id === aux.props.relayId) || null;
+    if (relay) {
+      const distance = Math.hypot(aux.x - relay.x, aux.y - relay.y);
+      if (distance > 250) {
+        aux.props.relayId = null;
+        relay = null;
+      }
+    }
+    if (!relay) {
+      let nearest = null;
+      let best = 230;
+      for (const candidate of relays) {
+        const distance = Math.hypot(aux.x - candidate.x, aux.y - candidate.y);
+        if (distance < best) {
+          best = distance;
+          nearest = candidate;
+        }
+      }
+      if (nearest) {
+        aux.props.relayId = nearest.id;
+        relay = nearest;
+      }
+    }
+    if (!relay) aux.props.relayId = null;
+  }
+  // A new aux module may be dropped beside an existing aux bank rather than beside the relay body.
+  for (let pass = 0; pass < auxes.length; pass++) {
+    let attached = false;
+    for (const aux of auxes.filter((a) => !a.props.relayId)) {
+      let nearest = null;
+      let best = 220;
+      for (const other of auxes) {
+        if (!other.props.relayId) continue;
+        const distance = Math.hypot(aux.x - other.x, aux.y - other.y);
+        if (distance < best) {
+          best = distance;
+          nearest = other;
+        }
+      }
+      if (nearest) {
+        aux.props.relayId = nearest.props.relayId;
+        attached = true;
+      }
+    }
+    if (!attached) break;
+  }
+  for (const relay of relays) {
+    const bank = auxes
+      .filter((a) => a.props.relayId === relay.id)
+      .sort((a, b) => a.x - b.x || a.id.localeCompare(b.id));
+    if (!bank.length) continue;
+    let cursor =
+      relay.x + TYPES.relay.w / 2 + TYPES.relayAux.w / 2 + 12;
+    for (const aux of bank) {
+      aux.x = cursor;
+      aux.y = relay.y;
+      aux.rot = relay.rot;
+      cursor += TYPES.relayAux.w + 8;
+    }
   }
 }
 
@@ -1146,6 +1214,15 @@ function controlsFor(comp) {
         <div class="control-label"><span>二极管</span><b id="semiState">—</b></div>
         <div class="inline-note">阳极 A 电位高于阴极 K 时导通，反向截止；正向阈值按 ${formatNumber(comp.props.vf, 2)} V 处理。</div>
       </div>`;
+    case 'relayAux': {
+      const relay = state.components.find((c) => c.type === 'relay' && c.id === comp.props.relayId);
+      return `<div class="control-block">
+        <div class="control-label"><span>辅助触点</span><b>SPDT · COM / NO / NC</b></div>
+        <div class="control-label" style="margin-top:10px"><span>联动继电器</span><b>${relay ? relay.id.slice(-4).toUpperCase() : '未连接'}</b></div>
+        <div class="control-label" style="margin-top:8px"><span>当前状态</span><b id="auxState">—</b></div>
+        <div class="inline-note">把辅助触点拖到继电器附近会自动吸附并合成一组；继续添加会自动向右堆叠，可无限增加触点组。</div>
+      </div>`;
+    }
     case 'relay':
       return `<div class="control-block">
         <div class="control-label"><span>触点组</span><b>SPDT · COM / NO / NC</b></div>
@@ -1200,6 +1277,8 @@ function badgesFor(comp) {
             ? `<span class="state-pill off"><i></i>${formatNumber(comp.props.capacitance, 0)} µF · ${formatNumber(comp.props.voltageRating, 0)} V</span>`
             : isMomentaryType(comp.type)
               ? `<span class="state-pill" data-live="button"><i></i><span>松开</span></span>`
+              : comp.type === 'relayAux'
+                ? `<span class="state-pill off" data-live="aux"><i></i><span>辅助触点</span></span>`
       : comp.type === 'relay'
         ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
@@ -1483,6 +1562,16 @@ function updateInspectorLive() {
     else if (comp.type === 'scr') semiState.textContent = d.on ? '已触发 · 保持导通' : '关断';
     else semiState.textContent = d.on ? '导通' : '截止';
   }
+  if (comp.type === 'relayAux') {
+    const state = $('#auxState', body);
+    if (state) state.textContent = d.engaged ? '吸合 · COM→NO' : '释放 · COM→NC';
+    const pill = $('[data-live="aux"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !d.engaged);
+      const span = $('span', pill);
+      if (span) span.textContent = d.relayId ? (d.engaged ? '吸合' : '释放') : '未连接';
+    }
+  }
   if (isMomentaryType(comp.type)) {
     const state = $('#buttonState', body);
     if (state) {
@@ -1560,6 +1649,14 @@ function noteFor(comp, d) {
         comp.type === 'pushButton4'
           ? `按住时 NO ${d.noClosed ? '导通' : '断开'}、NC ${d.ncClosed ? '导通' : '断开'}；松开自动复位。`
           : `${comp.type === 'pushButtonNO' ? '常开' : '常闭'}点动开关，当前${comp.props.pressed ? '按住' : '松开'}，触点${d.closed ? '导通' : '断开'}。`,
+      danger: false,
+    };
+  }
+  if (comp.type === 'relayAux') {
+    return {
+      text: d.relayId
+        ? `与继电器 ${d.relayId.slice(-4).toUpperCase()} 联动：线圈${d.engaged ? '吸合' : '释放'}，COM→${d.engaged ? 'NO' : 'NC'}。`
+        : '尚未连接到继电器，把辅助触点拖到继电器附近会自动吸附。',
       danger: false,
     };
   }
@@ -2523,6 +2620,8 @@ function iconSvg(type) {
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v9l5 3" opacity=".5"/><text x="24" y="21" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700">V</text></svg>`;
     case 'relay':
       return `<svg viewBox="0 0 48 32"><rect x="6" y="4" width="36" height="24" rx="4" stroke-dasharray="3 2.4"/><path d="M12 12h18M12 20h18M30 12l-10 8"/><circle cx="12" cy="12" r="1.8"/><circle cx="31" cy="12" r="1.8"/><circle cx="31" cy="20" r="1.8"/><path d="M12 24v3M36 24v3M12 8V4M36 8V4" opacity=".45"/></svg>`;
+    case 'relayAux':
+      return `<svg viewBox="0 0 48 32"><rect x="7" y="4" width="34" height="24" rx="3" stroke-dasharray="3 2.4"/><path d="M9 16h8M28 10h11M28 22h11"/><path d="M17 16l11-6M17 16l11 6" opacity=".8"/><circle cx="17" cy="16" r="1.6"/><circle cx="28" cy="10" r="1.6"/><circle cx="28" cy="22" r="1.6"/></svg>`;
     case 'transformer':
       return `<svg viewBox="0 0 48 32"><path d="M3 10h8M3 22h8M37 10h8M37 22h8"/><path d="M17 8v16M31 8v16" opacity=".45"/><path d="M13 10a4 4 0 0 1 0 8a4 4 0 0 1 0 4M35 10a4 4 0 0 0 0 8a4 4 0 0 0 0 4"/><path d="M20 8v16M28 8v16" opacity=".85"/></svg>`;
     case 'bell':

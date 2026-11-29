@@ -726,6 +726,8 @@ export class Lab3D {
         return this.makeMeter(comp, 'V');
       case 'relay':
         return this.makeRelay(comp);
+      case 'relayAux':
+        return this.makeRelayAux(comp);
       case 'transformer':
         return this.makeTransformer(comp);
       case 'bell':
@@ -1534,6 +1536,41 @@ export class Lab3D {
     label.position.set(0, 0.398, 0);
     g.add(label);
     return { group: g, update: () => {} };
+  }
+
+  makeRelayAux(comp) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(1.58, 0.12, 0.88, 4, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x172630, roughness: 0.42, metalness: 0.3 }),
+    );
+    base.position.y = 0.06;
+    base.receiveShadow = true;
+    g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
+    const lever = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72, 0.035, 0.055),
+      new THREE.MeshStandardMaterial({ color: 0xc9a45e, metalness: 0.72, roughness: 0.24 }),
+    );
+    lever.position.set(0.18, 0.28, 0);
+    lever.rotation.z = 0.25;
+    g.add(lever);
+    const tex = this.makeTextTexture('AUX', '#cfe2ff', 'rgba(8,16,24,.72)', 512, 96);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.62, 0.16),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true }),
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(-0.4, 0.398, 0);
+    g.add(label);
+    return {
+      group: g,
+      update: (d) => {
+        const target = d?.engaged ? -0.25 : 0.25;
+        lever.rotation.z += (target - lever.rotation.z) * 0.24;
+      },
+    };
   }
 
   makeResistor(comp) {

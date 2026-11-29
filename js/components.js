@@ -191,6 +191,20 @@ export const TYPES = {
     defaults: { coilR: 90, pullIn: 0.03, release: 0.014 },
     accent: '#84b8ff',
   },
+  relayAux: {
+    label: '继电器辅助触点',
+    short: '辅助触点',
+    en: 'RELAY AUX',
+    w: 132,
+    h: 122,
+    terminals: [
+      { id: 'com', x: -72, y: 0, sym: 'COM' },
+      { id: 'no', x: 72, y: -38, sym: 'NO' },
+      { id: 'nc', x: 72, y: 38, sym: 'NC' },
+    ],
+    defaults: { relayId: null },
+    accent: '#8fb7ff',
+  },
   bell: {
     label: '电铃',
     short: '电铃',
@@ -306,7 +320,7 @@ export const TYPES = {
 export const TYPE_GROUPS = [
   { id: 'source', label: '电源与负载', types: ['battery', 'acSource', 'bulb', 'motor', 'resistor', 'rheostat', 'capacitor', 'bell'] },
   { id: 'meter', label: '测量仪表', types: ['ammeter', 'voltmeter'] },
-  { id: 'control', label: '开关与控制', types: ['switch', 'pushButtonNO', 'pushButtonNC', 'pushButton4', 'relay'] },
+  { id: 'control', label: '开关与控制', types: ['switch', 'pushButtonNO', 'pushButtonNC', 'pushButton4', 'relay', 'relayAux'] },
   { id: 'transform', label: '电磁变换', types: ['transformer'] },
   { id: 'semi', label: '半导体器件', types: ['diode', 'led', 'npn', 'pnp', 'mosfet', 'scr'] },
 ];
@@ -326,6 +340,7 @@ export const TYPE_ORDER = [
   'ammeter',
   'voltmeter',
   'relay',
+  'relayAux',
   'transformer',
   'bell',
   'diode',
