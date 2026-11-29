@@ -168,6 +168,7 @@
                 <option value="relay">继电器控制电铃</option>
                 <option value="transformer">变压器与直流</option>
                 <option value="ac">交流变压</option>
+                <option value="ledOverload">LED 过流烧毁</option>
               </select>
               <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
             </label>
@@ -198,6 +199,16 @@
               <button type="button" class="tool-btn icon-only" id="redoBtn" title="重做 (Ctrl+Y)" aria-label="重做">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m13.5 5.5 3.5 3.5-3.5 3.5M16.6 9H8a4.5 4.5 0 0 0 0 9" /></svg>
               </button>
+              <button type="button" class="tool-btn icon-only" id="saveProjectBtn" title="保存电路到本地 (.json)" aria-label="保存电路">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h9l3 3v11H4zM7 3v5h6V3M7 13h6" /></svg>
+              </button>
+              <button type="button" class="tool-btn icon-only" id="importProjectBtn" title="打开本地电路 (.json)" aria-label="打开电路">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h5l2 2h7v8H3zM10 12V8M7.5 10.5 10 8l2.5 2.5" /></svg>
+              </button>
+              <button type="button" class="tool-btn icon-only" id="exportSvgBtn" title="导出原理图 (.svg)" aria-label="导出原理图">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v8M6.5 8 10 11.5 13.5 8M4 14v3h12v-3" /></svg>
+              </button>
+              <input type="file" id="importProjectFile" accept=".json,application/json" hidden />
             </div>
 
             <div class="tool-group tool-3d">
@@ -462,7 +473,7 @@
           <div class="help-item">
             <span class="help-index">05</span>
             <h3>全屏与扩展元件</h3>
-            <p>按 Shift+F 将整个实验室切换为浏览器全屏。元件库包含交流电源、电阻、电机、二极管、LED、BJT、MOSFET、可控硅、单刀双掷开关、继电器与变压器。变压器接交流时感应，直流通断瞬间有感应脉冲。滑块旁的数字框可直接输入精确参数。</p>
+            <p>按 Shift+F 将整个实验室切换为浏览器全屏。元件库包含交流电源、电阻、电机、二极管、LED、BJT、MOSFET、可控硅、单刀双掷开关、继电器与变压器。变压器接交流时感应，直流通断瞬间有感应脉冲；LED 等元件超过额定值会烧毁并出现火焰，可在属性面板修复。工具栏可保存 / 打开 JSON 电路，或导出 SVG 原理图。</p>
           </div>
         </div>
         <div class="help-shortcuts">

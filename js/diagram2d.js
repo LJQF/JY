@@ -15,7 +15,7 @@ const INK = '#24313c';
 const PAPER = '#f8f3e7';
 const MUTED = '#6f7a80';
 const ACCENT = '#129a91';
-const WIRE_RADIUS = 22;
+const WIRE_RADIUS = 30;
 
 let uidCounter = 0;
 const uid = (prefix = 'id') => `${prefix}${Date.now().toString(36)}${(uidCounter++).toString(36)}`;
@@ -287,8 +287,8 @@ export class Diagram2D {
     if (!p0 || !p1) return null;
     const n0 = terminalNormal(a, wire.a.t);
     const n1 = terminalNormal(b, wire.b.t);
-    const q0 = { x: p0.x + n0.x * 15, y: p0.y + n0.y * 15 };
-    const q1 = { x: p1.x + n1.x * 15, y: p1.y + n1.y * 15 };
+    const q0 = { x: p0.x + n0.x * 26, y: p0.y + n0.y * 26 };
+    const q1 = { x: p1.x + n1.x * 26, y: p1.y + n1.y * 26 };
     let points;
     if (Array.isArray(wire.via) && wire.via.length) {
       points = [p0, q0, ...wire.via.map((v) => ({ x: v.x, y: v.y })), q1, p1];
@@ -325,12 +325,34 @@ export class Diagram2D {
         </g>`;
       })
       .join('');
-    return `<g class="component type-${comp.type} ${sel ? 'is-selected' : ''}" data-comp="${comp.id}" transform="translate(${comp.x} ${comp.y}) rotate(${comp.rot})">
+    return `<g class="component type-${comp.type} ${sel ? 'is-selected' : ''} ${comp.props?.damaged ? 'is-damaged' : ''}" data-comp="${comp.id}" transform="translate(${comp.x} ${comp.y}) rotate(${comp.rot})">
       <rect class="comp-hit" x="${-def.w / 2 - 8}" y="${-def.h / 2 - 8}" width="${def.w + 16}" height="${def.h + 16}" rx="14" fill="transparent"/>
       <g class="comp-symbol">
         ${this.symbolMarkup(comp)}
       </g>
+      ${comp.props?.damaged ? this.damageMarkup(comp) : ''}
       ${terminalMarkup}
+    </g>`;
+  }
+
+  damageMarkup(comp) {
+    const def = TYPES[comp.type];
+    const top = -def.h / 2 - 6;
+    return `<g class="damage-fire" pointer-events="none">
+      <ellipse cx="0" cy="${top + 17}" rx="26" ry="12" fill="rgba(255, 92, 38, 0.18)">
+        <animate attributeName="rx" values="22;30;22" dur="0.55s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0.45;0.9;0.45" dur="0.35s" repeatCount="indefinite"/>
+      </ellipse>
+      <path class="damage-flame damage-flame-a" d="M -12 ${top + 16} C -18 ${top + 4}, -5 ${top - 3}, -7 ${top - 14} C 2 ${top - 4}, 7 ${top - 2}, 12 ${top + 16} Z" fill="#ff6a3d" stroke="#b43e22" stroke-width="1"/>
+      <path class="damage-flame damage-flame-b" d="M -3 ${top + 15} C -8 ${top + 5}, 1 ${top - 2}, 3 ${top - 18} C 11 ${top - 5}, 13 ${top + 3}, 10 ${top + 15} Z" fill="#ffd36b" stroke="#c27620" stroke-width="0.8"/>
+      <circle class="damage-smoke" cx="-14" cy="${top - 12}" r="4" fill="rgba(93, 97, 100, 0.55)">
+        <animate attributeName="cy" values="${top - 8};${top - 30}" dur="1.4s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0.55;0" dur="1.4s" repeatCount="indefinite"/>
+      </circle>
+      <circle class="damage-smoke" cx="8" cy="${top - 5}" r="3" fill="rgba(93, 97, 100, 0.45)">
+        <animate attributeName="cy" values="${top - 4};${top - 26}" dur="1.1s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0.5;0" dur="1.1s" repeatCount="indefinite"/>
+      </circle>
     </g>`;
   }
 
@@ -632,6 +654,7 @@ export class Diagram2D {
 
   valueLabel(comp, d) {
     if (!d) return '待测量';
+    if (comp.props?.damaged) return '已烧毁';
     switch (comp.type) {
       case 'battery':
         return `${formatNum(Math.abs(d.u), 2)} V`;

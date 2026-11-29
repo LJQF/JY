@@ -67,6 +67,7 @@ let defaultSwitchType = 'spst';
 let transientSolver = null;
 let transientTimer = null;
 let transientLastApply = 0;
+let transientLastStep = 0;
 let pulseSolver = null;
 let pulseTimer = null;
 let pulseLastApply = 0;
@@ -177,7 +178,7 @@ function loadState() {
 }
 
 function isUnmodifiedExample(parsed) {
-  if (!['series', 'measure', 'relay', 'transformer', 'ac'].includes(parsed.id)) return false;
+  if (!['series', 'measure', 'relay', 'transformer', 'ac', 'ledOverload'].includes(parsed.id)) return false;
   if (parsed.edited) return false;
   if (needsExampleLayoutRefresh(parsed)) return true;
 
@@ -582,34 +583,89 @@ function simulateNow(force = false) {
 
 function applySimulation() {
   if (!sim) return;
+  if (detectDamage(sim)) {
+    persist();
+    diagram.render();
+    if (lab3d) lab3d.setState(state, true);
+    setTimeout(() => simulateNow(true), 0);
+  }
   diagram.setSimulation(sim);
   if (lab3d && currentView === '3d') lab3d.setSimulation(sim);
   updateReadings();
   updateInspectorLive();
 }
 
+function detectDamage(sim) {
+  if (!sim) return false;
+  const damaged = [];
+  for (const comp of state.components) {
+    if (comp.props?.damaged) continue;
+    const d = sim.byId?.[comp.id];
+    if (!d) continue;
+    let reason = '';
+    if (comp.type === 'led' || comp.type === 'diode') {
+      const maxA = Math.max(0.001, Number(comp.props.maxA) || (comp.type === 'led' ? 0.02 : 0.05));
+      if (Math.abs(d.i) > maxA * 1.03) {
+        reason = `电流 ${formatNumber(Math.abs(d.i) * 1000, 1)} mA 超过额定 ${formatNumber(maxA * 1000, 0)} mA`;
+      }
+    } else if (comp.type === 'bulb') {
+      const ratedV = Number(comp.props.ratedV) || 2.5;
+      const ratedA = Number(comp.props.ratedA) || 0.3;
+      if (Math.abs(d.u) > ratedV * 1.22 || Math.abs(d.i) > ratedA * 1.22) {
+        reason = `超过额定 ${formatNumber(ratedV, 1)} V / ${formatNumber(ratedA, 2)} A`;
+      }
+    } else if (comp.type === 'resistor') {
+      if (Math.abs(d.p) > 20) reason = `功率 ${formatNumber(Math.abs(d.p), 2)} W 超过 20 W 额定`;
+    } else if (comp.type === 'rheostat') {
+      if (Math.abs(d.i) > 2.2) reason = `电流 ${formatNumber(Math.abs(d.i), 2)} A 超过 2 A 额定`;
+    } else if (comp.type === 'motor') {
+      const ratedV = Number(comp.props.ratedV) || 6;
+      if (Math.abs(d.u) > ratedV * 1.25) reason = `电压 ${formatNumber(Math.abs(d.u), 1)} V 超过额定 ${formatNumber(ratedV, 1)} V`;
+    } else if (comp.type === 'bell') {
+      const ratedV = Number(comp.props.ratedV) || 3;
+      if (Math.abs(d.u) > ratedV * 1.5) reason = `电压 ${formatNumber(Math.abs(d.u), 1)} V 超过额定 ${formatNumber(ratedV, 1)} V`;
+    }
+    if (!reason) continue;
+    comp.props.damaged = true;
+    comp.props.damageAt = Date.now();
+    damaged.push(`${TYPES[comp.type].label}（${reason}）`);
+  }
+  if (!damaged.length) return false;
+  state.edited = true;
+  const message = `${damaged.join('；')}，已烧毁`;
+  setTimeout(() => showToast(message), 80);
+  setToolHint('有元件过载烧毁 · 点击该元件可修复或删除');
+  return true;
+}
+
 function ensureTransientLoop() {
   if (transientTimer) return;
   transientLastApply = 0;
+  transientLastStep = performance.now();
   transientTimer = setInterval(() => {
     if (!hasTransientComponents()) {
       stopTransientLoop();
       return;
     }
     if (!transientSolver) transientSolver = new TransientSolver();
+    const now = performance.now();
+    const elapsed = Math.max(0.001, Math.min(0.05, (now - transientLastStep) / 1000));
+    transientLastStep = now;
+    const substeps = Math.max(1, Math.min(50, Math.round(elapsed / 0.001)));
     try {
-      sim = transientSolver.step(state.components, state.wires, 0.001);
+      for (let i = 0; i < substeps; i++) {
+        sim = transientSolver.step(state.components, state.wires, 0.001);
+      }
     } catch (err) {
       console.error(err);
       stopTransientLoop();
       return;
     }
-    const now = performance.now();
     if (now - transientLastApply >= 33) {
       transientLastApply = now;
       applySimulation();
     }
-  }, 1);
+  }, 5);
 }
 
 function stopTransientLoop() {
@@ -618,6 +674,7 @@ function stopTransientLoop() {
     transientTimer = null;
   }
   transientLastApply = 0;
+  transientLastStep = 0;
 }
 
 function queueSimulation() {
@@ -676,7 +733,7 @@ function updateMeta() {
   $('#experimentTitle').textContent = state.title;
   const focusTitle = $('#focusHudTitle');
   if (focusTitle) focusTitle.textContent = state.title;
-  const index = ['series', 'measure', 'relay', 'transformer', 'ac'].indexOf(state.id);
+  const index = ['series', 'measure', 'relay', 'transformer', 'ac', 'ledOverload'].indexOf(state.id);
   $('#experimentEn').textContent = `${state.en || 'CIRCUIT'} · ${index < 0 ? '00' : String(index + 1).padStart(2, '0')}`;
   const resetLabel = $('#resetExampleLabel');
   if (resetLabel) resetLabel.textContent = state.id === 'blank' ? '清空画布' : '恢复当前示例';
@@ -783,6 +840,7 @@ function renderInspector() {
       <span class="inspector-hero-copy"><strong>${def.label}</strong><small>${def.en} · ${comp.id.slice(-4).toUpperCase()}</small></span>
       <button class="tiny-btn" data-action="locate" type="button" title="在 3D 中聚焦">定位</button>
     </div>
+    ${comp.props?.damaged ? `<div class="damage-banner"><strong>元件已烧毁</strong><span>请检查额定电压 / 电流后修复。</span><button type="button" class="tiny-btn" data-action="repair">修复</button></div>` : ''}
     ${controlsFor(comp)}
     ${readoutsFor(comp)}
     <div class="inline-note" id="inspectorNote"></div>
@@ -995,7 +1053,7 @@ function controlsFor(comp) {
             )
             .join('')}
         </div>
-        <div class="inline-note">正向导通阈值约 ${formatNumber(comp.props.vf, 1)} V；建议串联限流电阻。</div>
+        <div class="inline-note">正向导通阈值约 ${formatNumber(comp.props.vf, 1)} V；额定电流 ${formatNumber((Number(comp.props.maxA) || 0.02) * 1000, 0)} mA。超过额定电流会烧毁。</div>
       </div>`;
     }
     case 'npn':
@@ -1227,6 +1285,12 @@ function bindInspector(comp) {
     commit('rotate');
     showToast('元件已旋转 90°');
   });
+  $('[data-action="repair"]', body)?.addEventListener('click', () => {
+    comp.props.damaged = false;
+    delete comp.props.damageAt;
+    commit('repair');
+    showToast(`${TYPES[comp.type].label} 已修复`);
+  });
   $('[data-action="duplicate"]', body)?.addEventListener('click', duplicateSelected);
   $('[data-action="delete"]', body)?.addEventListener('click', () => deleteComponent(comp.id));
   $('[data-action="locate"]', body)?.addEventListener('click', () => {
@@ -1365,6 +1429,9 @@ function updateInspectorLive() {
 }
 
 function noteFor(comp, d) {
+  if (comp.props?.damaged) {
+    return { text: '元件因超过额定参数已经烧毁，需要修复或更换。', danger: true };
+  }
   if (comp.type === 'battery') {
     return { text: `电动势 ${formatNumber(comp.props.voltage, 1)} V，内阻 ${formatNumber(comp.props.internal, 2)} Ω，输出电流 ${formatNumber(Math.abs(d.i), 3)} A。`, danger: false };
   }
@@ -1793,6 +1860,14 @@ function bindChrome() {
   $('#redoBtn').addEventListener('click', redo);
   $('#hudUndo').addEventListener('click', undo);
   $('#hudRedo').addEventListener('click', redo);
+  $('#saveProjectBtn').addEventListener('click', saveProject);
+  $('#exportSvgBtn').addEventListener('click', exportSchematic);
+  $('#importProjectBtn').addEventListener('click', () => $('#importProjectFile').click());
+  $('#importProjectFile').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (file) await importProject(file);
+    event.target.value = '';
+  });
   $('#zoomIn').addEventListener('click', () => diagram.zoomBy(1.3));
   $('#zoomOut').addEventListener('click', () => diagram.zoomBy(1 / 1.3));
   $('#zoomValue').addEventListener('click', () => {
@@ -1897,6 +1972,94 @@ function loadExample(id, reset = false) {
         ? '已恢复当前示例'
         : `已载入「${state.title}」`,
   );
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function safeFilename(title) {
+  return String(title || '电路').replace(/[\\/:*?"<>|]/g, '_');
+}
+
+function saveProject() {
+  const payload = {
+    app: 'electricity-lab',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    circuit: JSON.parse(snapshot()),
+  };
+  downloadBlob(
+    new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+    `${safeFilename(state.title)}.json`,
+  );
+  showToast('电路已保存为 JSON 文件');
+}
+
+async function importProject(file) {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const circuit = parsed.circuit || parsed;
+    if (!Array.isArray(circuit.components) || !Array.isArray(circuit.wires)) {
+      throw new Error('文件不是有效的电路工程');
+    }
+    stopTransientLoop();
+    stopDcTransformerPulse();
+    transientSolver = null;
+    state = normalizeState(circuit);
+    state.edited = true;
+    state.selected = null;
+    undoStack = [];
+    redoStack = [];
+    lastSnapshot = snapshot();
+    diagram.setState(state);
+    diagram.setMode('select', false);
+    diagram.resetView();
+    setTool('select', true, false);
+    if (lab3d && currentView === '3d') lab3d.setState(state, true);
+    plotter?.setComponents(state.components, { reset: true });
+    updateMeta();
+    updateHistoryButtons();
+    renderInspector();
+    simulateNow(true);
+    persist();
+    showToast(`已打开「${state.title}」`);
+  } catch (err) {
+    console.error(err);
+    showToast('打开电路失败：文件格式不正确');
+  }
+}
+
+async function exportSchematic() {
+  try {
+    const css = await fetch('css/style.css').then((response) => response.text());
+    const clone = diagram.svg.cloneNode(true);
+    clone.querySelectorAll('.selection, .marquee-rect, .wire-preview').forEach((el) => el.remove());
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', String(BOARD.w));
+    clone.setAttribute('height', String(BOARD.h));
+    clone.setAttribute('viewBox', `0 0 ${BOARD.w} ${BOARD.h}`);
+    const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    style.textContent = css;
+    clone.insertBefore(style, clone.firstChild);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;
+    downloadBlob(
+      new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }),
+      `${safeFilename(state.title)}.svg`,
+    );
+    showToast('原理图已导出为 SVG');
+  } catch (err) {
+    console.error(err);
+    showToast('导出原理图失败');
+  }
 }
 
 function undo() {

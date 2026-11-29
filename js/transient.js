@@ -144,7 +144,7 @@ function solveStep(components, wires, prevCurrents, time, dt) {
   for (const comp of components) {
     const nodes = {};
     for (const t of getTerminals(comp)) nodes[t.id] = nodeOfKey.get(`${comp.id}:${t.id}`);
-    const info = { type: comp.type, nodes, resistance: null, elementKind: 'none' };
+    const info = { type: comp.type, nodes, resistance: null, elementKind: 'none', damaged: !!comp.props?.damaged };
     const node = (id) => nodes[id];
 
     switch (comp.type) {
@@ -174,7 +174,9 @@ function solveStep(components, wires, prevCurrents, time, dt) {
       }
       case 'rheostat': {
         const max = Number(comp.props.maxR) || 20;
-        info.resistance = Math.max(Math.min(max, Number(comp.props.value) || 0), 0.03);
+        info.resistance = info.damaged
+          ? 1e9
+          : Math.max(Math.min(max, Number(comp.props.value) || 0), 0.03);
         info.elementKind = 'load';
         addResistor(node('a'), node('b'), info.resistance);
         break;
@@ -183,7 +185,9 @@ function solveStep(components, wires, prevCurrents, time, dt) {
       case 'bulb':
       case 'motor':
       case 'bell':
-        info.resistance = Math.max(Number(comp.props.resistance) || (comp.type === 'bulb' ? 8.33 : 10), 0.05);
+        info.resistance = info.damaged
+          ? 1e9
+          : Math.max(Number(comp.props.resistance) || (comp.type === 'bulb' ? 8.33 : 10), 0.05);
         info.elementKind = 'load';
         addResistor(node('a'), node('b'), info.resistance);
         break;
@@ -272,6 +276,7 @@ function solveStep(components, wires, prevCurrents, time, dt) {
       p: 0,
       va: 0,
       vb: 0,
+      damaged: !!info.damaged,
       extra: {},
     };
 

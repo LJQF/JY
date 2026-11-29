@@ -195,7 +195,7 @@ function solveOnce(components, wires, states) {
   for (const c of components) {
     const nodes = {};
     for (const t of getTerminals(c)) nodes[t.id] = nodeOfKey.get(`${c.id}:${t.id}`);
-    const info = { type: c.type, nodes, resistance: null, elementKind: 'none' };
+    const info = { type: c.type, nodes, resistance: null, elementKind: 'none', damaged: !!c.props?.damaged };
     const state = !!states[c.id];
     const node = (id) => nodes[id];
 
@@ -251,11 +251,11 @@ function solveOnce(components, wires, states) {
         break;
       case 'diode':
       case 'led': {
-        info.on = state;
+        info.on = info.damaged ? false : state;
         info.vf = Math.max(0, Number(c.props.vf) || (c.type === 'led' ? 1.8 : 0.65));
         info.ron = Math.max(Number(c.props.ron) || 2, 0.05);
         info.roff = Math.max(Number(c.props.roff) || 5e7, 1e4);
-        info.resistance = state ? info.ron : info.roff;
+        info.resistance = info.damaged ? 1e9 : info.on ? info.ron : info.roff;
         addResistor(node('a'), node('b'), info.resistance);
         info.elementKind = c.type;
         break;
@@ -326,6 +326,13 @@ function solveOnce(components, wires, states) {
         break;
     }
     if (
+      c.props?.damaged &&
+      ['bulb', 'rheostat', 'resistor', 'motor', 'bell'].includes(c.type)
+    ) {
+      info.damaged = true;
+      info.resistance = 1e9;
+    }
+    if (
       ['bulb', 'rheostat', 'resistor', 'motor', 'ammeter', 'voltmeter', 'bell'].includes(c.type) &&
       info.resistance &&
       node('a') !== undefined &&
@@ -355,6 +362,7 @@ function solveOnce(components, wires, states) {
       p: 0,
       va: 0,
       vb: 0,
+      damaged: !!info.damaged,
       extra: {},
     };
 

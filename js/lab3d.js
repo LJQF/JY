@@ -408,7 +408,7 @@ export class Lab3D {
     return [
       ...state.components.map(
         (c) =>
-          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'acSource' ? `${c.props.voltage}:${c.props.frequency}` : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
+          `${c.id}:${c.type}:${c.x}:${c.y}:${c.rot}:${c.props?.damaged ? 'damaged' : ''}:${c.type === 'battery' ? c.props.voltage : ''}:${c.type === 'acSource' ? `${c.props.voltage}:${c.props.frequency}` : ''}:${c.type === 'ammeter' || c.type === 'voltmeter' ? c.props.range : ''}:${c.type === 'switch' ? c.props.switchType : ''}:${c.type === 'led' ? c.props.color : ''}:${c.type === 'rheostat' ? c.props.maxR : ''}:${c.type === 'transformer' ? c.props.ratio : ''}`,
       ),
       '|',
       ...state.wires.map((w) => `${w.id}:${w.a.c}.${w.a.t}-${w.b.c}.${w.b.t}`),
@@ -429,6 +429,15 @@ export class Lab3D {
       root.rotation.y = (-comp.rot * Math.PI) / 180;
       root.userData.compId = comp.id;
       const model = this.createComponent(comp);
+      if (comp.props?.damaged) {
+        const fire = this.makeDamageFire();
+        model.group.add(fire.group);
+        const baseUpdate = model.update;
+        model.update = (data, time) => {
+          baseUpdate?.(data, time);
+          fire.update(time || 0);
+        };
+      }
       root.add(model.group);
       this.componentGroup.add(root);
       this.componentRoots.set(comp.id, root);
@@ -533,6 +542,66 @@ export class Lab3D {
       x: this.toX(comp.x) + lx * cos + lz * sin,
       y: BOARD_Y + 0.11,
       z: this.toZ(comp.y) - lx * sin + lz * cos,
+    };
+  }
+
+  makeDamageFire() {
+    const group = new THREE.Group();
+    group.position.y = 0.52;
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a2e,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xffd36b,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    const flames = [];
+    for (let i = 0; i < 3; i++) {
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.10 + i * 0.028, 0.42 - i * 0.06, 8), i === 1 ? innerMat : outerMat);
+      flame.position.set((i - 1) * 0.07, 0.12 + i * 0.04, 0);
+      flame.rotation.z = (i - 1) * 0.16;
+      flames.push(flame);
+      group.add(flame);
+    }
+    const light = new THREE.PointLight(0xff7a32, 1.2, 1.8, 2);
+    light.position.y = 0.18;
+    group.add(light);
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: 0x777777,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    const smoke = [];
+    for (let i = 0; i < 2; i++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.07 + i * 0.02, 8, 6), smokeMat.clone());
+      puff.position.set((i - 0.5) * 0.12, 0.42, 0);
+      smoke.push(puff);
+      group.add(puff);
+    }
+    return {
+      group,
+      update: (time) => {
+        const pulse = 0.86 + Math.sin(time * 12.5) * 0.12;
+        flames.forEach((flame, index) => {
+          flame.scale.y = pulse + index * 0.04;
+          flame.scale.x = 1.02 - index * 0.03;
+          flame.rotation.z = (index - 1) * 0.16 + Math.sin(time * 8 + index) * 0.08;
+        });
+        light.intensity = 0.95 + Math.sin(time * 11) * 0.22;
+        smoke.forEach((puff, index) => {
+          const t = (time * 0.55 + index * 0.45) % 1;
+          puff.position.y = 0.4 + t * 0.42;
+          puff.position.x = (index - 0.5) * 0.12 + Math.sin(time * 2 + index) * 0.03;
+          puff.material.opacity = 0.28 * (1 - t);
+          puff.scale.setScalar(1 + t * 0.8);
+        });
+      },
     };
   }
 

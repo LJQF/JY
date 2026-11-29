@@ -127,12 +127,14 @@ export class Plotter {
       this.series = [];
     } else {
       const bulb = this.components.find((c) => c.type === 'bulb');
-      const battery = this.components.find((c) => c.type === 'battery');
+      const source =
+        this.components.find((c) => c.type === 'battery') ||
+        this.components.find((c) => c.type === 'acSource');
       const relay = this.components.find((c) => c.type === 'relay');
       let picks = [];
       if (bulb) picks = [`${bulb.id}|U`, `${bulb.id}|I`];
       else if (relay) picks = [`${relay.id}|U`, `${relay.id}|I`];
-      else if (battery) picks = [`${battery.id}|U`, `${battery.id}|I`];
+      else if (source) picks = [`${source.id}|U`, `${source.id}|I`];
       else picks = [`${this.components[0].id}|U`];
       this.series = picks.slice(0, MAX_SERIES);
     }
@@ -161,14 +163,15 @@ export class Plotter {
     this.time += dt;
     const sim = this.options.getSim();
     if (!sim) return;
+    const ac = !!sim.hasAc;
     const data = {};
     for (const comp of this.components) {
       const d = sim.byId[comp.id];
       if (!d) continue;
       const datum = {
-        U: Math.abs(Number(d.u) || 0),
-        I: Math.abs(Number(d.i) || 0),
-        P: Math.abs(Number(d.p) || 0),
+        U: ac ? Number(d.u) || 0 : Math.abs(Number(d.u) || 0),
+        I: ac ? Number(d.i) || 0 : Math.abs(Number(d.i) || 0),
+        P: ac ? Number(d.p) || 0 : Math.abs(Number(d.p) || 0),
       };
       if (comp.type === 'rheostat') datum.R = Math.max(0, Number(comp.props.value) || 0);
       data[comp.id] = datum;
@@ -737,15 +740,20 @@ export class Plotter {
     const mapX = (value) => pad.left + ((value - xMin) / span) * plotW;
 
     for (const group of groups) {
+      let minValue = 0;
       let maxValue = 0;
       for (const info of group.series) {
-        for (const p of pointMap.get(info.key)) maxValue = Math.max(maxValue, p.y);
+        for (const p of pointMap.get(info.key)) {
+          minValue = Math.min(minValue, p.y);
+          maxValue = Math.max(maxValue, p.y);
+        }
       }
-      let max = maxValue * 1.16;
-      if (!Number.isFinite(max) || max <= 0.00001) {
-        max = group.unit === 'A' ? 0.1 : group.unit === 'W' ? 1 : 1;
+      let bound = Math.max(Math.abs(minValue), Math.abs(maxValue)) * 1.16;
+      if (!Number.isFinite(bound) || bound <= 0.00001) {
+        bound = group.unit === 'A' ? 0.1 : group.unit === 'W' ? 1 : 1;
       }
-      group.max = niceCeil(max);
+      group.min = minValue < 0 ? -niceCeil(bound) : 0;
+      group.max = niceCeil(bound);
     }
 
     const latest = this.samples[this.samples.length - 1];
@@ -754,12 +762,13 @@ export class Plotter {
     roundRectPath(ctx, 0, 0, W, H, 8);
     ctx.fill();
 
-    const drawSeries = (info, top, bottom, max, smooth = false) => {
+    const drawSeries = (info, top, bottom, min, max, smooth = false) => {
       const points = pointMap.get(info.key);
       if (!points.length) return;
+      const ySpan = max - min || 1;
       const mapped = points.map((p) => [
         mapX(p.x),
-        bottom - (p.y / (max || 1)) * (bottom - top),
+        bottom - ((p.y - min) / ySpan) * (bottom - top),
       ]);
       ctx.save();
       ctx.beginPath();
@@ -844,7 +853,7 @@ export class Plotter {
         ctx.stroke();
         ctx.fillStyle = '#5c7178';
         ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
-        ctx.fillText(formatAxis(primary.max * ratio, primary.unit), pad.left - 7, gy + 3);
+        ctx.fillText(formatAxis(primary.min + (primary.max - primary.min) * ratio, primary.unit), pad.left - 7, gy + 3);
       }
 
       ctx.save();
@@ -852,7 +861,7 @@ export class Plotter {
       ctx.rect(pad.left, pad.top, plotW, plotH);
       ctx.clip();
       for (const group of groups) {
-        for (const info of group.series) drawSeries(info, pad.top, plotBottom, group.max, !!autoSweep);
+        for (const info of group.series) drawSeries(info, pad.top, plotBottom, group.min, group.max, !!autoSweep);
       }
       ctx.restore();
 
@@ -879,7 +888,7 @@ export class Plotter {
           const ratio = j / yTickCount;
           const gy = plotBottom - ratio * plotH;
           ctx.fillStyle = 'rgba(125, 145, 150, 0.8)';
-          ctx.fillText(formatAxis(group.max * ratio, group.unit), axisX, gy + 3);
+          ctx.fillText(formatAxis(group.min + (group.max - group.min) * ratio, group.unit), axisX, gy + 3);
         }
       }
 
@@ -917,7 +926,7 @@ export class Plotter {
           ctx.stroke();
           ctx.fillStyle = '#5c7178';
           ctx.font = '8px "Cascadia Mono", "Consolas", monospace';
-          ctx.fillText(formatAxis(group.max * ratio, group.unit), pad.left - 7, gy + 3);
+          ctx.fillText(formatAxis(group.min + (group.max - group.min) * ratio, group.unit), pad.left - 7, gy + 3);
         }
 
         ctx.textAlign = 'left';
@@ -938,7 +947,7 @@ export class Plotter {
           }
         }
 
-        for (const info of group.series) drawSeries(info, top, bottom, group.max, !!autoSweep);
+        for (const info of group.series) drawSeries(info, top, bottom, group.min, group.max, !!autoSweep);
       });
 
       if (!xInfo) {
@@ -1008,7 +1017,7 @@ export class Plotter {
       if (!Number.isFinite(y)) continue;
       const group = groups.find((item) => item.series.includes(info));
       if (!group) continue;
-      const yPixel = plotBottom - (y / (group.max || 1)) * plotH;
+      const yPixel = plotBottom - ((y - group.min) / (group.max - group.min || 1)) * plotH;
       if (!Number.isFinite(yPixel)) continue;
 
       ctx.beginPath();

@@ -53,7 +53,7 @@ export const TYPES = {
       { id: 'a', x: -56, y: 0 },
       { id: 'b', x: 56, y: 0 },
     ],
-    defaults: { resistance: 10 },
+    defaults: { resistance: 10, damaged: false },
     accent: '#d8a45c',
   },
   motor: {
@@ -66,7 +66,7 @@ export const TYPES = {
       { id: 'a', x: -58, y: 0 },
       { id: 'b', x: 58, y: 0 },
     ],
-    defaults: { resistance: 22, ratedV: 6 },
+    defaults: { resistance: 22, ratedV: 6, damaged: false },
     accent: '#6fd1ff',
   },
   bulb: {
@@ -79,7 +79,7 @@ export const TYPES = {
       { id: 'a', x: -48, y: 0 },
       { id: 'b', x: 48, y: 0 },
     ],
-    defaults: { ratedV: 2.5, ratedA: 0.3, resistance: 8.33 },
+    defaults: { ratedV: 2.5, ratedA: 0.3, resistance: 8.33, damaged: false },
     accent: '#ffc85c',
   },
   rheostat: {
@@ -92,7 +92,7 @@ export const TYPES = {
       { id: 'a', x: -76, y: 0 },
       { id: 'b', x: 76, y: 0 },
     ],
-    defaults: { maxR: 20, value: 12, maxA: 2 },
+    defaults: { maxR: 20, value: 12, maxA: 2, damaged: false },
     accent: '#ff9f68',
   },
   ammeter: {
@@ -160,7 +160,7 @@ export const TYPES = {
       { id: 'a', x: -50, y: 0, sym: 'A' },
       { id: 'b', x: 50, y: 0, sym: 'K' },
     ],
-    defaults: { vf: 0.65, ron: 2, roff: 50000000 },
+    defaults: { vf: 0.65, ron: 2, roff: 50000000, maxA: 0.05, damaged: false },
     accent: '#8fa8ff',
   },
   led: {
@@ -173,7 +173,7 @@ export const TYPES = {
       { id: 'a', x: -54, y: 0, sym: 'A' },
       { id: 'b', x: 54, y: 0, sym: 'K' },
     ],
-    defaults: { vf: 1.8, ron: 15, roff: 50000000, color: '#ff5b4d' },
+    defaults: { vf: 1.8, ron: 15, roff: 50000000, color: '#ff5b4d', maxA: 0.02, damaged: false },
     accent: '#ff7a68',
   },
   npn: {
@@ -456,7 +456,28 @@ const AC_TRANSFORMER = {
   ],
 };
 
-export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER];
+/* LED 过流烧毁演示：6 V 直接接 LED，不串限流电阻 */
+const LED_OVERLOAD = {
+  id: 'ledOverload',
+  title: 'LED 过流烧毁',
+  en: 'LED OVERLOAD',
+  note: '6 V 电源直接接 LED，没有限流电阻，观察过流烧毁与火焰。',
+  components: [
+    makeComponent('battery', 'bat1', 300, 480, { voltage: 6 }, 0),
+    makeComponent('switch', 'sw1', 500, 480, { closed: true }, 0),
+    makeComponent('led', 'led1', 700, 480, {}, 0),
+  ],
+  wires: [
+    wire('bat1', 'b', 'sw1', 'a'),
+    wire('sw1', 'b', 'led1', 'a'),
+    wire('led1', 'b', 'bat1', 'a', [
+      { x: 754, y: 560 },
+      { x: 230, y: 560 },
+    ]),
+  ],
+};
+
+export const EXAMPLES = [SERIES, MEASURE, RELAY, TRANSFORMER, AC_TRANSFORMER, LED_OVERLOAD];
 
 export function cloneExample(id = 'series') {
   const src = EXAMPLES.find((e) => e.id === id) || SERIES;
