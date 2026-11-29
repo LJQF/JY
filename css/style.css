@@ -1226,12 +1226,78 @@ body[data-view="3d"] .tool-3d {
 }
 
 .push-button-symbol.is-pressed rect,
-.component.is-pressed .push-button-symbol rect {
-  fill: rgba(255, 180, 60, 0.22);
+.component.is-pressed .push-button-symbol .pb-cap {
+  fill: rgba(255, 180, 60, 0.25);
 }
 
 .component.is-pressed .push-button-symbol {
-  filter: drop-shadow(0 0 5px rgba(255, 180, 60, 0.65));
+  filter: drop-shadow(0 0 6px rgba(255, 180, 60, 0.75));
+}
+
+.pb-cap,
+.pb-stem {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.12s ease;
+}
+
+.component.is-pressed .pb-cap,
+.component.is-pressed .pb-stem {
+  transform: translateY(7px);
+}
+
+.pb-lever {
+  transition: opacity 0.08s ease;
+}
+
+.type-pushButtonNO .pb-lever-open,
+.type-pushButtonNC .pb-lever-closed,
+.push-button4-symbol .pb-no-open,
+.push-button4-symbol .pb-nc-closed {
+  opacity: 1;
+}
+
+.type-pushButtonNO .pb-lever-closed,
+.type-pushButtonNC .pb-lever-open,
+.push-button4-symbol .pb-no-closed,
+.push-button4-symbol .pb-nc-open {
+  opacity: 0;
+}
+
+.type-pushButtonNO.is-pressed .pb-lever-open,
+.type-pushButtonNC.is-pressed .pb-lever-closed,
+.push-button4-symbol.is-pressed .pb-no-open,
+.push-button4-symbol.is-pressed .pb-nc-closed {
+  opacity: 0;
+}
+
+.type-pushButtonNO.is-pressed .pb-lever-closed,
+.type-pushButtonNC.is-pressed .pb-lever-open,
+.push-button4-symbol.is-pressed .pb-no-closed,
+.push-button4-symbol.is-pressed .pb-nc-open {
+  opacity: 1;
+}
+
+.pb-press-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 0.1s ease;
+}
+
+.component.is-pressed .pb-press-ring {
+  opacity: 1;
+  animation: buttonRing 0.7s ease-out infinite;
+}
+
+@keyframes buttonRing {
+  from {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.2);
+    opacity: 0;
+  }
 }
 
 .component.is-damaged .comp-symbol {

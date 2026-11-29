@@ -69,6 +69,7 @@ let transientTimer = null;
 let transientLastApply = 0;
 let transientLastStep = 0;
 let heldMomentary = null;
+let momentaryReleaseTimer = 0;
 let pulseSolver = null;
 let pulseTimer = null;
 let pulseLastApply = 0;
@@ -955,14 +956,14 @@ function controlsFor(comp) {
       return `<div class="control-block">
         <div class="control-label"><span>点动开关</span><b>${nc ? '常闭 NC' : '常开 NO'}</b></div>
         <div class="control-label" style="margin-top:12px"><span>当前状态</span><b id="buttonState">—</b></div>
-        <div class="inline-note">在 2D 图或 3D 实物台上按住元件：${nc ? '常闭触点断开，松开后恢复闭合。' : '常开触点闭合，松开后恢复断开。'}</div>
+        <div class="inline-note">在 2D 图或 3D 实物台上按住元件：${nc ? '常闭触点断开，松开后恢复闭合。' : '常开触点闭合，松开后恢复断开。'} 单击也会触发一次约 0.35 秒的点动动画。</div>
       </div>`;
     }
     case 'pushButton4': {
       return `<div class="control-block">
         <div class="control-label"><span>复合点动</span><b>一组 NO + 一组 NC</b></div>
         <div class="control-label" style="margin-top:12px"><span>当前状态</span><b id="buttonState">—</b></div>
-        <div class="inline-note">四个接线柱：上排 NO 常开，下排 NC 常闭。按住时 NO 闭合、NC 断开；松开时 NO 断开、NC 闭合。</div>
+        <div class="inline-note">四个接线柱：上排 NO 常开，下排 NC 常闭。按住时 NO 闭合、NC 断开；松开时 NO 断开、NC 闭合。单击也会触发一次约 0.35 秒的点动动画。</div>
       </div>`;
     }
     case 'switch': {
@@ -2197,6 +2198,10 @@ function isMomentaryType(type) {
 function setMomentaryPressed(id, pressed) {
   const comp = state.components.find((c) => c.id === id);
   if (!comp || !isMomentaryType(comp.type)) return;
+  if (pressed) {
+    clearTimeout(momentaryReleaseTimer);
+    momentaryReleaseTimer = 0;
+  }
   if (!!comp.props.pressed === !!pressed) return;
   comp.props.pressed = !!pressed;
   state.selected = { kind: 'component', id };
@@ -2209,8 +2214,17 @@ function setMomentaryPressed(id, pressed) {
 function releaseMomentary() {
   if (!heldMomentary) return;
   const id = heldMomentary.id;
+  const heldFor = performance.now() - (heldMomentary.started || 0);
   heldMomentary = null;
-  setMomentaryPressed(id, false);
+  const release = () => {
+    momentaryReleaseTimer = 0;
+    setMomentaryPressed(id, false);
+  };
+  if (heldFor < 350) {
+    momentaryReleaseTimer = setTimeout(release, 350 - heldFor);
+  } else {
+    release();
+  }
 }
 
 function bindMomentaryButtons() {
@@ -2226,7 +2240,7 @@ function bindMomentaryButtons() {
       if (!comp || !isMomentaryType(comp.type)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      heldMomentary = { id: comp.id, pointerId: event.pointerId };
+      heldMomentary = { id: comp.id, pointerId: event.pointerId, started: performance.now() };
       setMomentaryPressed(comp.id, true);
       try {
         board.setPointerCapture(event.pointerId);
@@ -2248,7 +2262,7 @@ function bindMomentaryButtons() {
         if (!comp || !isMomentaryType(comp.type)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        heldMomentary = { id: comp.id, pointerId: event.pointerId };
+        heldMomentary = { id: comp.id, pointerId: event.pointerId, started: performance.now() };
         setMomentaryPressed(comp.id, true);
         try {
           three.setPointerCapture(event.pointerId);

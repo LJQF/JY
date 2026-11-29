@@ -877,7 +877,13 @@ export class Lab3D {
     g.add(stem);
     const cap = new THREE.Mesh(
       new THREE.CylinderGeometry(0.22, 0.22, 0.09, 24),
-      new THREE.MeshStandardMaterial({ color: 0xffbe58, metalness: 0.35, roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffbe58,
+        emissive: 0xff8a1e,
+        emissiveIntensity: 0,
+        metalness: 0.35,
+        roughness: 0.3,
+      }),
     );
     cap.position.set(0, 0.4, 0);
     cap.castShadow = true;
@@ -898,12 +904,16 @@ export class Lab3D {
       group: g,
       update: (d) => {
         const pressed = !!d?.pressed;
-        cap.position.y = pressed ? 0.345 : 0.4;
-        stem.position.y = pressed ? 0.24 : 0.27;
-        cap.material.emissive?.set(pressed ? 0x7a4b10 : 0x000000);
+        const capTarget = pressed ? 0.335 : 0.4;
+        cap.position.y += (capTarget - cap.position.y) * 0.3;
+        const stemTarget = pressed ? 0.22 : 0.27;
+        stem.position.y += (stemTarget - stem.position.y) * 0.3;
+        const glowTarget = pressed ? 1.5 : 0;
+        cap.material.emissiveIntensity += (glowTarget - cap.material.emissiveIntensity) * 0.24;
         levers.forEach((lever, index) => {
           const closed = combined ? (index === 0 ? d?.noClosed : d?.ncClosed) : d?.closed;
-          lever.rotation.z = closed ? 0 : index === 1 ? -0.28 : 0.28;
+          const target = closed ? 0 : index === 1 ? -0.28 : 0.28;
+          lever.rotation.z += (target - lever.rotation.z) * 0.35;
         });
       },
     };
