@@ -42,6 +42,7 @@ const toastEl = $('#toast');
 const stageToastEl = $('#stageToast');
 
 let state = loadState();
+normalizeRelayAuxiliaries();
 let sim = null;
 let diagram = null;
 let lab3d = null;
@@ -2183,6 +2184,7 @@ function loadExample(id, reset = false) {
   const blank = id === 'blank';
   const example = blank ? blankState() : cloneExample(id);
   state = normalizeState(example);
+  normalizeRelayAuxiliaries();
   state.selected = null;
   state.edited = false;
   undoStack = [];
@@ -2249,6 +2251,7 @@ async function importProject(file) {
     stopDcTransformerPulse();
     transientSolver = null;
     state = normalizeState(circuit);
+    normalizeRelayAuxiliaries();
     state.edited = true;
     state.selected = null;
     undoStack = [];
