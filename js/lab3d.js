@@ -598,13 +598,15 @@ export class Lab3D {
     return { sign, magnitude };
   }
 
-  flowSpeed() {
-    // World units per second. On screen this is just slightly faster than the 2D dot speed.
-    return 1.9;
+  flowSpeed(magnitude) {
+    const value = Math.abs(magnitude || 0);
+    const factor = value < 0.002 ? 0.35 : Math.min(2.2, 0.35 + value * 2.24);
+    // World speed; on screen this stays just faster than the 2D dot speed.
+    return 1.9 * factor;
   }
 
   flowDuration(magnitude, length = null) {
-    const worldSpeed = this.flowSpeed();
+    const worldSpeed = this.flowSpeed(magnitude);
     if (length && worldSpeed > 0) return Math.max(0.12, length / worldSpeed);
     return 0.36;
   }
@@ -710,6 +712,10 @@ export class Lab3D {
         return this.makeAcSource(comp);
       case 'switch':
         return this.makeSwitch(comp);
+      case 'pushButtonNO':
+      case 'pushButtonNC':
+      case 'pushButton4':
+        return this.makePushButton(comp);
       case 'bulb':
         return this.makeBulb(comp);
       case 'rheostat':
@@ -845,6 +851,60 @@ export class Lab3D {
       update: (d) => {
         if (!d) return;
         body.material.emissive = new THREE.Color(0x000000);
+      },
+    };
+  }
+
+  makePushButton(comp) {
+    const combined = comp.type === 'pushButton4';
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(
+      new RoundedBoxGeometry(combined ? 1.9 : 1.15, 0.12, combined ? 0.82 : 0.68, 4, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x17242c, roughness: 0.4, metalness: 0.3 }),
+    );
+    base.position.y = 0.06;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    g.add(base);
+    for (const t of getTerminals(comp)) this.addPost(g, t.x * S, t.y * S);
+    const actuatorMat = new THREE.MeshStandardMaterial({
+      color: 0x6f8790,
+      metalness: 0.55,
+      roughness: 0.28,
+    });
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.18, 18), actuatorMat);
+    stem.position.set(0, 0.27, 0);
+    g.add(stem);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.09, 24),
+      new THREE.MeshStandardMaterial({ color: 0xffbe58, metalness: 0.35, roughness: 0.3 }),
+    );
+    cap.position.set(0, 0.4, 0);
+    cap.castShadow = true;
+    g.add(cap);
+    const levers = [];
+    const rows = combined ? [-0.3, 0.3] : [0];
+    rows.forEach((z, index) => {
+      const lever = new THREE.Mesh(
+        new THREE.BoxGeometry(0.72, 0.035, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0xc9a45e, metalness: 0.7, roughness: 0.25 }),
+      );
+      lever.position.set(0, 0.235, z);
+      lever.rotation.z = combined && index === 1 ? -0.18 : 0.18;
+      g.add(lever);
+      levers.push(lever);
+    });
+    return {
+      group: g,
+      update: (d) => {
+        const pressed = !!d?.pressed;
+        cap.position.y = pressed ? 0.345 : 0.4;
+        stem.position.y = pressed ? 0.24 : 0.27;
+        cap.material.emissive?.set(pressed ? 0x7a4b10 : 0x000000);
+        levers.forEach((lever, index) => {
+          const closed = combined ? (index === 0 ? d?.noClosed : d?.ncClosed) : d?.closed;
+          lever.rotation.z = closed ? 0 : index === 1 ? -0.28 : 0.28;
+        });
       },
     };
   }

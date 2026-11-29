@@ -275,14 +275,15 @@ export class Diagram2D {
     </g>`;
   }
 
-  flowSpeed() {
-    // Fixed visual speed shared by 2D and 3D; not tied to current magnitude.
-    return 100;
+  flowSpeed(magnitude = null) {
+    const i = Math.abs(magnitude == null ? this.sim?.mainCurrent || 0 : magnitude);
+    const factor = i < 0.002 ? 0.35 : Math.min(2.2, 0.35 + i * 2.24);
+    return 100 * factor;
   }
 
-  flowDuration() {
+  flowDuration(magnitude = null) {
     // The dashed stroke advances one 42-unit spacing per animation cycle.
-    return 42 / this.flowSpeed();
+    return 42 / this.flowSpeed(magnitude);
   }
 
   wireFlow(wire) {
@@ -432,6 +433,11 @@ export class Diagram2D {
         return this.acSourceSymbol(comp);
       case 'switch':
         return this.switchSymbol(comp);
+      case 'pushButtonNO':
+      case 'pushButtonNC':
+        return this.pushButtonSymbol(comp);
+      case 'pushButton4':
+        return this.pushButton4Symbol(comp);
       case 'bulb':
         return this.bulbSymbol(comp);
       case 'rheostat':
@@ -531,6 +537,39 @@ export class Diagram2D {
       <path d="M -20 0 C -14 -18, -8 -18, -2 0 S 10 18, 16 0" fill="none" stroke="#1c9bcd" stroke-width="2.8" stroke-linecap="round"/>
       <text x="0" y="-43" text-anchor="middle" class="symbol-note">~ ${formatNum(frequency, 1)} Hz</text>
       <text x="0" y="52" text-anchor="middle" class="symbol-note">AC</text>
+    </g>`;
+  }
+
+  pushButtonSymbol(comp) {
+    const nc = comp.type === 'pushButtonNC';
+    const closed = nc ? !comp.props.pressed : !!comp.props.pressed;
+    return `<g class="push-button-symbol ${comp.props.pressed ? 'is-pressed' : ''}">
+      <path d="M -60 0 H -24 M 24 0 H 60" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="-24" cy="0" r="3.2" fill="${INK}"/>
+      <circle cx="24" cy="0" r="3.2" fill="${INK}"/>
+      <path d="${closed ? 'M -22 0 H 22' : 'M -22 0 L 22 -16'}" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 0 -16 V -28" stroke="${INK}" stroke-width="2.2"/>
+      <rect x="-15" y="-40" width="30" height="11" rx="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.7"/>
+      <text x="0" y="-48" text-anchor="middle" class="symbol-note">${nc ? 'NC' : 'NO'}</text>
+    </g>`;
+  }
+
+  pushButton4Symbol(comp) {
+    const noClosed = !!comp.props.pressed;
+    const ncClosed = !comp.props.pressed;
+    const contact = (y, closed, label) => `
+      <path d="M -82 ${y} H -32 M 32 ${y} H 82" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="-32" cy="${y}" r="3.2" fill="${INK}"/>
+      <circle cx="32" cy="${y}" r="3.2" fill="${INK}"/>
+      <path d="${closed ? `M -30 ${y} H 30` : `M -30 ${y} L 30 ${y - 14}`}" stroke="${INK}" stroke-width="2.8" stroke-linecap="round"/>
+      <text x="0" y="${y - 21}" text-anchor="middle" class="symbol-note">${label}</text>`;
+    return `<g class="push-button-symbol push-button4-symbol ${comp.props.pressed ? 'is-pressed' : ''}">
+      <rect x="-72" y="-51" width="144" height="102" rx="12" fill="none" stroke="${INK}" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.65"/>
+      ${contact(-30, noClosed, 'NO')}
+      ${contact(30, ncClosed, 'NC')}
+      <path d="M 0 -48 V -58" stroke="${INK}" stroke-width="2.2"/>
+      <rect x="-17" y="-69" width="34" height="11" rx="4" fill="${PAPER}" stroke="${INK}" stroke-width="1.7"/>
+      <text x="0" y="-76" text-anchor="middle" class="symbol-note">PUSH</text>
     </g>`;
   }
 
@@ -744,6 +783,11 @@ export class Diagram2D {
           : comp.props.closed
             ? '闭合'
             : '断开';
+      case 'pushButtonNO':
+      case 'pushButtonNC':
+        return d.pressed ? (d.closed ? '按住 · 导通' : '按住 · 断开') : d.closed ? '常闭 · 导通' : '常开 · 断开';
+      case 'pushButton4':
+        return d.pressed ? '按住 · NO通/NC断' : '松开 · NO断/NC通';
       case 'bulb':
         return `${formatNum(Math.abs(d.i), 2)} A · ${Math.round((d.brightness || 0) * 100)}%`;
       case 'rheostat':
@@ -830,6 +874,9 @@ export class Diagram2D {
       if (c.type === 'motor') g.classList.toggle('is-spinning', !!d.spinning);
       if (['diode', 'npn', 'pnp', 'mosfet', 'scr'].includes(c.type)) {
         g.classList.toggle('is-on', !!d.on);
+      }
+      if (['pushButtonNO', 'pushButtonNC', 'pushButton4'].includes(c.type)) {
+        g.classList.toggle('is-pressed', !!c.props.pressed);
       }
       g.classList.toggle('is-overload', !!d.overload);
       const label = this.svg.querySelector(`[data-label="${cssEscape(c.id)}"] .comp-value`);

@@ -68,6 +68,7 @@ let transientSolver = null;
 let transientTimer = null;
 let transientLastApply = 0;
 let transientLastStep = 0;
+let heldMomentary = null;
 let pulseSolver = null;
 let pulseTimer = null;
 let pulseLastApply = 0;
@@ -948,6 +949,22 @@ function controlsFor(comp) {
         ${internalControls(comp, 0.3, 5)}
       </div>`;
     }
+    case 'pushButtonNO':
+    case 'pushButtonNC': {
+      const nc = comp.type === 'pushButtonNC';
+      return `<div class="control-block">
+        <div class="control-label"><span>点动开关</span><b>${nc ? '常闭 NC' : '常开 NO'}</b></div>
+        <div class="control-label" style="margin-top:12px"><span>当前状态</span><b id="buttonState">—</b></div>
+        <div class="inline-note">在 2D 图或 3D 实物台上按住元件：${nc ? '常闭触点断开，松开后恢复闭合。' : '常开触点闭合，松开后恢复断开。'}</div>
+      </div>`;
+    }
+    case 'pushButton4': {
+      return `<div class="control-block">
+        <div class="control-label"><span>复合点动</span><b>一组 NO + 一组 NC</b></div>
+        <div class="control-label" style="margin-top:12px"><span>当前状态</span><b id="buttonState">—</b></div>
+        <div class="inline-note">四个接线柱：上排 NO 常开，下排 NC 常闭。按住时 NO 闭合、NC 断开；松开时 NO 断开、NC 闭合。</div>
+      </div>`;
+    }
     case 'switch': {
       const spdt = comp.props.switchType === 'spdt';
       return `<div class="control-block">
@@ -1180,6 +1197,8 @@ function badgesFor(comp) {
           ? `<span class="state-pill off"><i></i>${comp.props.hasInternal === false ? '理想电流表' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
           : comp.type === 'capacitor'
             ? `<span class="state-pill off"><i></i>${formatNumber(comp.props.capacitance, 0)} µF · ${formatNumber(comp.props.voltageRating, 0)} V</span>`
+            : isMomentaryType(comp.type)
+              ? `<span class="state-pill" data-live="button"><i></i><span>松开</span></span>`
       : comp.type === 'relay'
         ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
@@ -1463,6 +1482,29 @@ function updateInspectorLive() {
     else if (comp.type === 'scr') semiState.textContent = d.on ? '已触发 · 保持导通' : '关断';
     else semiState.textContent = d.on ? '导通' : '截止';
   }
+  if (isMomentaryType(comp.type)) {
+    const state = $('#buttonState', body);
+    if (state) {
+      state.textContent =
+        comp.type === 'pushButton4'
+          ? comp.props.pressed
+            ? '按住 · NO 通 / NC 断'
+            : '松开 · NO 断 / NC 通'
+          : comp.props.pressed
+            ? comp.type === 'pushButtonNO'
+              ? '按住 · 导通'
+              : '按住 · 断开'
+            : comp.type === 'pushButtonNO'
+              ? '松开 · 断开'
+              : '松开 · 导通';
+    }
+    const pill = $('[data-live="button"]', body);
+    if (pill) {
+      pill.classList.toggle('off', !comp.props.pressed);
+      const span = $('span', pill);
+      if (span) span.textContent = comp.props.pressed ? '按住' : '松开';
+    }
+  }
   const motorRpm = $('#motorRpm', body);
   if (motorRpm) motorRpm.textContent = d.spinning ? `${Math.round(d.rpm || 0)} rpm` : '停转';
   const semiPill = $('[data-live="semi"]', body);
@@ -1508,6 +1550,15 @@ function noteFor(comp, d) {
   if (comp.type === 'capacitor') {
     return {
       text: `${formatNumber(comp.props.capacitance, 0)} µF 电容，端电压 ${formatNumber(Math.abs(d.u), 2)} V，储能约 ${formatNumber((0.5 * (Number(comp.props.capacitance) || 1000) * 1e-6 * d.u * d.u) * 1000, 2)} mJ。直流稳态相当于开路。`,
+      danger: false,
+    };
+  }
+  if (isMomentaryType(comp.type)) {
+    return {
+      text:
+        comp.type === 'pushButton4'
+          ? `按住时 NO ${d.noClosed ? '导通' : '断开'}、NC ${d.ncClosed ? '导通' : '断开'}；松开自动复位。`
+          : `${comp.type === 'pushButtonNO' ? '常开' : '常闭'}点动开关，当前${comp.props.pressed ? '按住' : '松开'}，触点${d.closed ? '导通' : '断开'}。`,
       danger: false,
     };
   }
@@ -1921,6 +1972,7 @@ function setView(view, { silent = false } = {}) {
 }
 
 function bindChrome() {
+  bindMomentaryButtons();
   for (const btn of $$('.view-btn')) {
     btn.addEventListener('click', () => setView(btn.dataset.view));
   }
@@ -2135,6 +2187,75 @@ async function exportSchematic() {
   } catch (err) {
     console.error(err);
     showToast('导出原理图失败');
+  }
+}
+
+function isMomentaryType(type) {
+  return type === 'pushButtonNO' || type === 'pushButtonNC' || type === 'pushButton4';
+}
+
+function setMomentaryPressed(id, pressed) {
+  const comp = state.components.find((c) => c.id === id);
+  if (!comp || !isMomentaryType(comp.type)) return;
+  if (!!comp.props.pressed === !!pressed) return;
+  comp.props.pressed = !!pressed;
+  state.selected = { kind: 'component', id };
+  diagram.setSelection(state.selected);
+  renderInspector();
+  simulateNow();
+  if (lab3d && currentView === '3d') lab3d.setSimulation(sim);
+}
+
+function releaseMomentary() {
+  if (!heldMomentary) return;
+  const id = heldMomentary.id;
+  heldMomentary = null;
+  setMomentaryPressed(id, false);
+}
+
+function bindMomentaryButtons() {
+  const board = $('#circuitBoard');
+  if (!board) return;
+  board.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.button !== 0) return;
+      const el = event.target.closest?.('.component');
+      if (!el) return;
+      const comp = state.components.find((c) => c.id === el.dataset.comp);
+      if (!comp || !isMomentaryType(comp.type)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      heldMomentary = { id: comp.id, pointerId: event.pointerId };
+      setMomentaryPressed(comp.id, true);
+      try {
+        board.setPointerCapture(event.pointerId);
+      } catch (_) {}
+    },
+    true,
+  );
+  window.addEventListener('pointerup', releaseMomentary, true);
+  window.addEventListener('pointercancel', releaseMomentary, true);
+
+  const three = $('#lab3d');
+  if (three) {
+    three.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.button !== 0 || !lab3d?.ready) return;
+        const id = lab3d.pick(event.clientX, event.clientY);
+        const comp = id && state.components.find((c) => c.id === id);
+        if (!comp || !isMomentaryType(comp.type)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        heldMomentary = { id: comp.id, pointerId: event.pointerId };
+        setMomentaryPressed(comp.id, true);
+        try {
+          three.setPointerCapture(event.pointerId);
+        } catch (_) {}
+      },
+      true,
+    );
   }
 }
 
@@ -2394,6 +2515,10 @@ function iconSvg(type) {
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><rect x="11" y="9" width="26" height="14" rx="2"/><path d="m15 16 3-5 4 10 4-10 4 10 3-5" opacity=".7"/></svg>`;
     case 'capacitor':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h15M30 16h15"/><path d="M18 5v22M30 5v22"/></svg>`;
+    case 'pushButtonNO':
+    case 'pushButtonNC':
+    case 'pushButton4':
+      return `<svg viewBox="0 0 48 32"><path d="M3 22h9M36 22h9"/><path d="M12 22h9M30 22h6"/><path d="M21 22l9-7"/><path d="M24 15V8"/><rect x="17" y="4" width="14" height="4" rx="2"/><text x="24" y="30" text-anchor="middle" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif" font-size="6" font-weight="700">PUSH</text></svg>`;
     case 'motor':
       return `<svg viewBox="0 0 48 32"><path d="M3 16h8M37 16h8"/><circle cx="24" cy="16" r="10"/><path d="M24 8v16M16 16h16M18.5 10.5l11 11M29.5 10.5l-11 11" opacity=".55"/><circle cx="24" cy="16" r="2.4"/></svg>`;
     case 'diode':

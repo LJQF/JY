@@ -199,6 +199,29 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
         info.elementKind = 'switch';
         break;
       }
+      case 'pushButtonNO':
+      case 'pushButtonNC': {
+        info.pressed = !!comp.props.pressed;
+        info.closed = comp.type === 'pushButtonNO' ? info.pressed : !info.pressed;
+        info.elementKind = 'switch';
+        if (info.closed) {
+          info.resistance = OPEN_SWITCH_R;
+          addResistor(node('a'), node('b'), OPEN_SWITCH_R);
+        }
+        break;
+      }
+      case 'pushButton4': {
+        info.pressed = !!comp.props.pressed;
+        info.noClosed = info.pressed;
+        info.ncClosed = !info.pressed;
+        if (info.noClosed && node('no1') !== undefined && node('no2') !== undefined) {
+          addResistor(node('no1'), node('no2'), OPEN_SWITCH_R);
+        }
+        if (info.ncClosed && node('nc1') !== undefined && node('nc2') !== undefined) {
+          addResistor(node('nc1'), node('nc2'), OPEN_SWITCH_R);
+        }
+        break;
+      }
       case 'rheostat': {
         const max = Number(comp.props.maxR) || 20;
         info.resistance = info.damaged
@@ -379,6 +402,29 @@ function solveStep(components, wires, prevCurrents, ledStates, capVoltages, time
       item.spdt = info.spdt;
       item.va = v('a');
       item.vb = v(target);
+    } else if (comp.type === 'pushButtonNO' || comp.type === 'pushButtonNC') {
+      const u = v('a') - v('b');
+      item.u = u;
+      item.i = info.closed ? u / OPEN_SWITCH_R : 0;
+      item.p = u * item.i;
+      item.closed = !!info.closed;
+      item.pressed = !!info.pressed;
+      item.va = v('a');
+      item.vb = v('b');
+    } else if (comp.type === 'pushButton4') {
+      const noU = v('no1') - v('no2');
+      const ncU = v('nc1') - v('nc2');
+      item.u = noU;
+      item.i = info.noClosed ? noU / OPEN_SWITCH_R : 0;
+      item.p = item.u * item.i;
+      item.noClosed = !!info.noClosed;
+      item.ncClosed = !!info.ncClosed;
+      item.noU = noU;
+      item.ncU = ncU;
+      item.ncI = info.ncClosed ? ncU / OPEN_SWITCH_R : 0;
+      item.pressed = !!info.pressed;
+      item.va = v('no1');
+      item.vb = v('no2');
     } else if (comp.type === 'capacitor') {
       const u = v('a') - v('b');
       const i = info.g * (u - info.vPrev);

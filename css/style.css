@@ -1225,6 +1225,15 @@ body[data-view="3d"] .tool-3d {
   opacity: 1;
 }
 
+.push-button-symbol.is-pressed rect,
+.component.is-pressed .push-button-symbol rect {
+  fill: rgba(255, 180, 60, 0.22);
+}
+
+.component.is-pressed .push-button-symbol {
+  filter: drop-shadow(0 0 5px rgba(255, 180, 60, 0.65));
+}
+
 .component.is-damaged .comp-symbol {
   opacity: 0.82;
   filter: saturate(0.35) brightness(0.72);
