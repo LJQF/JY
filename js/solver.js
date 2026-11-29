@@ -174,7 +174,11 @@ function solveOnce(components, wires, states) {
       continue;
     }
     const hidden = hiddenNodes[batteryList.indexOf(bat)];
-    const internal = Math.max(Number(bat.props.internal) || 0, 0.0001);
+    const rawBatteryInternal = Number(bat.props.internal);
+    const internal =
+      bat.props.hasInternal === false
+        ? 0.0001
+        : Math.max(Number.isFinite(rawBatteryInternal) ? rawBatteryInternal : 0.3, 0.0001);
     addResistor(nodeB, hidden, internal);
     const rp = getMi(hidden);
     const rn = getMi(nodeA);
@@ -203,7 +207,11 @@ function solveOnce(components, wires, states) {
       case 'battery':
         info.elementKind = 'battery';
         info.hidden = hiddenNodes[batteryList.indexOf(c)];
-        info.internal = Math.max(Number(c.props.internal) || 0, 0.0001);
+        const rawSourceInternal = Number(c.props.internal);
+        info.internal =
+          c.props.hasInternal === false
+            ? 0.0001
+            : Math.max(Number.isFinite(rawSourceInternal) ? rawSourceInternal : 0.3, 0.0001);
         break;
       case 'switch': {
         const spdt = c.props.switchType === 'spdt';
@@ -242,7 +250,11 @@ function solveOnce(components, wires, states) {
         info.elementKind = 'motor';
         break;
       case 'ammeter':
-        info.resistance = AMMETER_R;
+        const rawAmmeterInternal = Number(c.props.internal);
+        info.resistance =
+          c.props.hasInternal === false
+            ? 0.000001
+            : Math.max(Number.isFinite(rawAmmeterInternal) ? rawAmmeterInternal : 0.01, 0.000001);
         info.elementKind = 'meter';
         break;
       case 'voltmeter':

@@ -871,8 +871,31 @@ function renderInspector() {
 function propDisplay(prop) {
   if (prop === 'voltage') return { unit: 'V', digits: 1 };
   if (prop === 'frequency') return { unit: 'Hz', digits: 1 };
+  if (prop === 'internal') return { unit: 'Ω', digits: 2 };
   if (prop === 'ratio') return { unit: '', digits: 1 };
   return { unit: 'Ω', digits: prop === 'value' ? 0 : 0 };
+}
+
+function internalControls(comp, defaultR, maxR = 5) {
+  const on = comp.props.hasInternal !== false;
+  const rawInternal = Number(comp.props.internal);
+  const r = Math.max(0, Number.isFinite(rawInternal) ? rawInternal : defaultR);
+  return `<div class="control-label" style="margin-top:14px"><span>内阻</span><b>${on ? `${formatNumber(r, 2)} Ω` : '理想 · 0 Ω'}</b></div>
+    <div class="toggle-row"><span>启用内阻</span><button type="button" class="toggle ${on ? 'is-on' : ''}" data-toggle="hasInternal" aria-label="切换内阻"></button></div>
+    ${
+      on
+        ? `<div class="range-with-input">
+            <div class="range-wrap">
+              <input type="range" data-prop="internal" min="0" max="${maxR}" step="0.01" value="${r}" aria-label="内阻大小" style="--fill:${pct(r, 0, maxR)}%" />
+              <div class="range-scale"><span>0 Ω</span><span>${maxR} Ω</span></div>
+            </div>
+            <label class="value-editor">
+              <input type="number" data-number-prop="internal" min="0" max="${maxR}" step="0.01" value="${r}" aria-label="手动输入内阻" />
+              <span>Ω</span>
+            </label>
+          </div>`
+        : '<div class="inline-note">当前按理想电源 / 理想电流表处理，内阻为 0 Ω。</div>'
+    }`;
 }
 
 function controlsFor(comp) {
@@ -900,6 +923,7 @@ function controlsFor(comp) {
         <div class="segmented" data-quick="frequency">
           ${[1, 10, 50, 100].map((x) => `<button type="button" class="${x === f ? 'is-active' : ''}" data-value="${x}">${x} Hz</button>`).join('')}
         </div>
+        ${internalControls(comp, 0.2, 5)}
         <div class="inline-note">交流演示频率 0.5–100 Hz；频率越高，时域采样越密。变压器次级会随交流电压感应。</div>
       </div>`;
     }
@@ -920,6 +944,7 @@ function controlsFor(comp) {
         <div class="segmented" data-quick="voltage">
           ${[3, 4.5, 6, 9].map((x) => `<button type="button" class="${x === v ? 'is-active' : ''}" data-value="${x}">${x} V</button>`).join('')}
         </div>
+        ${internalControls(comp, 0.3, 5)}
       </div>`;
     }
     case 'switch': {
@@ -989,6 +1014,7 @@ function controlsFor(comp) {
         <div class="segmented" data-range="range">
           ${[0.6, 3].map((x) => `<button type="button" class="${x === r ? 'is-active' : ''}" data-value="${x}">0–${x} A</button>`).join('')}
         </div>
+        ${internalControls(comp, 0.01, 2)}
         <div class="inline-note">电流表应串联接入电路，正接线柱接电源正极一侧。</div>
       </div>`;
     }
@@ -1126,9 +1152,11 @@ function badgesFor(comp) {
   const base = [
     `<span class="state-pill"><i></i>${def.en}</span>`,
     comp.type === 'battery'
-      ? '<span class="state-pill off"><i></i>内阻 0.3 Ω</span>'
+      ? `<span class="state-pill off"><i></i>${comp.props.hasInternal === false ? '理想电源' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
       : comp.type === 'acSource'
-        ? `<span class="state-pill off"><i></i>AC · ${formatNumber(comp.props.frequency, 1)} Hz</span>`
+        ? `<span class="state-pill off"><i></i>AC · ${formatNumber(comp.props.frequency, 1)} Hz · ${comp.props.hasInternal === false ? '理想' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
+        : comp.type === 'ammeter'
+          ? `<span class="state-pill off"><i></i>${comp.props.hasInternal === false ? '理想电流表' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}</span>`
       : comp.type === 'relay'
         ? '<span class="state-pill" data-live="relay"><i></i><span>COM→NC</span></span>'
         : comp.type === 'bell'
@@ -1274,12 +1302,12 @@ function bindInspector(comp) {
     });
   }
 
-  const toggle = $('[data-toggle]', body);
-  if (toggle) {
+  for (const toggle of $$('[data-toggle]', body)) {
     toggle.addEventListener('click', () => {
       const prop = toggle.dataset.toggle;
       comp.props[prop] = !comp.props[prop];
       commit('toggle');
+      if (prop === 'hasInternal') renderInspector();
     });
   }
 
@@ -1437,11 +1465,20 @@ function noteFor(comp, d) {
     return { text: '元件因超过额定参数已经烧毁，需要修复或更换。', danger: true };
   }
   if (comp.type === 'battery') {
-    return { text: `电动势 ${formatNumber(comp.props.voltage, 1)} V，内阻 ${formatNumber(comp.props.internal, 2)} Ω，输出电流 ${formatNumber(Math.abs(d.i), 3)} A。`, danger: false };
+    return {
+      text: `电动势 ${formatNumber(comp.props.voltage, 1)} V，${comp.props.hasInternal === false ? '理想电源（内阻 0 Ω）' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}，输出电流 ${formatNumber(Math.abs(d.i), 3)} A。`,
+      danger: false,
+    };
   }
   if (comp.type === 'acSource') {
     return {
-      text: `低频交流演示：峰值 ${formatNumber(comp.props.voltage, 1)} V，频率 ${formatNumber(comp.props.frequency, 1)} Hz。变压器次级会随交流电压感应。`,
+      text: `交流演示：峰值 ${formatNumber(comp.props.voltage, 1)} V，频率 ${formatNumber(comp.props.frequency, 1)} Hz，${comp.props.hasInternal === false ? '理想电源（内阻 0 Ω）' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}。`,
+      danger: false,
+    };
+  }
+  if (comp.type === 'ammeter') {
+    return {
+      text: `量程 0–${formatNumber(comp.props.range, 1)} A，${comp.props.hasInternal === false ? '理想电流表（内阻 0 Ω）' : `内阻 ${formatNumber(comp.props.internal, 2)} Ω`}。`,
       danger: false,
     };
   }

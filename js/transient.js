@@ -140,6 +140,13 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
       A[aRow][row] -= 1;
       A[row][aRow] -= 1;
     }
+    const rawSourceInternal = Number(source.props.internal);
+    const sourceDefaultInternal = source.type === 'acSource' ? 0.2 : 0.3;
+    const internal =
+      source.props.hasInternal === false
+        ? 0
+        : Math.max(Number.isFinite(rawSourceInternal) ? rawSourceInternal : sourceDefaultInternal, 0);
+    if (internal > 0) A[row][row] += internal;
     rhs[row] = sourceValue(source);
   }
 
@@ -158,6 +165,12 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
         info.sourceRow = nodeCount - 1 + info.sourceIndex;
         info.voltage = sourceValue(comp);
         info.frequency = Number(comp.props.frequency) || 2;
+        const rawSourceInternal = Number(comp.props.internal);
+        const sourceDefaultInternal = comp.type === 'acSource' ? 0.2 : 0.3;
+        info.internal =
+          comp.props.hasInternal === false
+            ? 0
+            : Math.max(Number.isFinite(rawSourceInternal) ? rawSourceInternal : sourceDefaultInternal, 0);
         break;
       case 'switch': {
         const spdt = comp.props.switchType === 'spdt';
@@ -207,9 +220,13 @@ function solveStep(components, wires, prevCurrents, ledStates, time, dt) {
         break;
       }
       case 'ammeter':
-        info.resistance = AMMETER_R;
+        const rawAmmeterInternal = Number(comp.props.internal);
+        info.resistance =
+          comp.props.hasInternal === false
+            ? 0.000001
+            : Math.max(Number.isFinite(rawAmmeterInternal) ? rawAmmeterInternal : 0.01, 0.000001);
         info.elementKind = 'meter';
-        addResistor(node('a'), node('b'), AMMETER_R);
+        addResistor(node('a'), node('b'), info.resistance);
         break;
       case 'voltmeter':
         info.resistance = VOLTMETER_R;

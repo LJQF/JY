@@ -265,17 +265,76 @@ export class Diagram2D {
     if (!path) return '';
     const sel = selected?.kind === 'wire' && selected.id === wire.id;
     const active = !!this.sim?.active;
-    return `<g class="wire ${sel ? 'is-selected' : ''}" data-wire="${wire.id}" data-a="${wire.a.c}" data-b="${wire.b.c}">
+    const flow = this.wireFlow(wire);
+    const duration = this.flowDuration(flow.magnitude);
+    const direction = flow.sign < 0 ? 'reverse' : 'normal';
+    const dots = [0, 1, 2]
+      .map(
+        (index) =>
+          `<circle class="current-dot" data-dot-index="${index}" r="3.1" style="offset-path:path('${path}'); --dot-duration:${duration}s; --dot-direction:${direction}; animation-delay:${(-index * duration) / 3}s"/>`,
+      )
+      .join('');
+    return `<g class="wire ${sel ? 'is-selected' : ''} ${flow.magnitude <= 0.002 ? 'is-zero' : ''}" data-wire="${wire.id}" data-a="${wire.a.c}" data-b="${wire.b.c}">
       <path d="${path}" class="wire-halo" fill="none" stroke="#fffdf7" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="${path}" class="wire-base" fill="none" stroke="${sel ? ACCENT : '#33414d'}" stroke-width="${sel ? 3.8 : 3}" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${path}" class="wire-flow" fill="none" stroke="#e9a534" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13" opacity="${active ? 0.9 : 0}" style="--flow-duration:${this.flowDuration()}s"/>
+      <path d="${path}" class="wire-flow" fill="none" stroke="#e9a534" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 13" opacity="${active ? 0.28 : 0}" style="--flow-duration:${duration}s"/>
+      <g class="current-dot-layer" pointer-events="none">${dots}</g>
     </g>`;
   }
 
-  flowDuration() {
-    const i = Math.abs(this.sim?.mainCurrent || 0);
-    if (i < 0.01) return 3;
-    return Math.max(0.32, Math.min(2.2, 0.85 / Math.max(i, 0.04)));
+  flowDuration(magnitude = null) {
+    const i = Math.abs(magnitude == null ? this.sim?.mainCurrent || 0 : magnitude);
+    if (i < 0.002) return 2.6;
+    return Math.max(0.28, Math.min(2.2, 0.72 / Math.max(i, 0.03)));
+  }
+
+  wireFlow(wire) {
+    if (!this.sim?.active) return { sign: 1, magnitude: 0 };
+    const ends = [
+      { c: wire.a.c, t: wire.a.t, pathEnd: 'a' },
+      { c: wire.b.c, t: wire.b.t, pathEnd: 'b' },
+    ];
+    let weighted = 0;
+    let magnitude = 0;
+    let firstSign = 0;
+    for (const end of ends) {
+      const comp = this.state.components.find((c) => c.id === end.c);
+      if (!comp) continue;
+      if (['battery', 'acSource', 'relay', 'npn', 'pnp', 'mosfet', 'scr'].includes(comp.type)) continue;
+      const d = this.sim.byId?.[comp.id];
+      if (!d) continue;
+      let current = d.i;
+      let roleA = 'a';
+      let roleB = 'b';
+      if (comp.type === 'transformer') {
+        if (end.t === 'p1' || end.t === 'p2') {
+          current = d.ip;
+          roleA = 'p1';
+          roleB = 'p2';
+        } else if (end.t === 's1' || end.t === 's2') {
+          current = d.is;
+          roleA = 's1';
+          roleB = 's2';
+        } else continue;
+      } else {
+        const terminalIds = getTerminals(comp).map((t) => t.id);
+        if (!terminalIds.includes('a') || !terminalIds.includes('b')) continue;
+      }
+      if (!Number.isFinite(current)) continue;
+      let factor = 0;
+      if (end.pathEnd === 'a') factor = end.t === roleA ? -1 : end.t === roleB ? 1 : 0;
+      else factor = end.t === roleA ? 1 : end.t === roleB ? -1 : 0;
+      if (!factor) continue;
+      const contribution = current * factor;
+      if (!Number.isFinite(contribution)) continue;
+      weighted += contribution;
+      if (!firstSign && Math.abs(contribution) > 0.0005) firstSign = Math.sign(contribution);
+      magnitude = Math.max(magnitude, Math.abs(current));
+    }
+    const fallback = Math.abs(this.sim.mainCurrent || 0);
+    if (magnitude < 0.0005) magnitude = fallback;
+    const sign = Math.sign(weighted) || firstSign || 1;
+    return { sign, magnitude };
   }
 
   wirePath(wire) {
@@ -719,7 +778,28 @@ export class Diagram2D {
     const live = !!this.sim?.active;
     this.svg.classList.toggle('is-live', live);
     for (const flow of this.svg.querySelectorAll('.wire-flow')) {
-      flow.setAttribute('opacity', live ? '0.9' : '0');
+      flow.setAttribute('opacity', live ? '0.28' : '0');
+    }
+    for (const wireEl of this.svg.querySelectorAll('.wire')) {
+      const wire = this.state.wires.find((w) => w.id === wireEl.dataset.wire);
+      if (!wire) continue;
+      const flow = this.wireFlow(wire);
+      wireEl.classList.toggle('is-zero', flow.magnitude <= 0.002);
+      const duration = this.flowDuration(flow.magnitude);
+      const direction = flow.sign < 0 ? 'reverse' : 'normal';
+      for (const dot of wireEl.querySelectorAll('.current-dot')) {
+        const oldDuration = Number(dot.dataset.dotDuration) || 0;
+        if (Math.abs(oldDuration - duration) > 0.06) {
+          const index = Number(dot.dataset.dotIndex) || 0;
+          dot.dataset.dotDuration = String(duration);
+          dot.style.setProperty('--dot-duration', `${duration}s`);
+          dot.style.animationDelay = `${(-index * duration) / 3}s`;
+        }
+        if (dot.dataset.dotDirection !== direction) {
+          dot.dataset.dotDirection = direction;
+          dot.style.setProperty('--dot-direction', direction);
+        }
+      }
     }
     for (const c of this.state.components) {
       const g = this.svg.querySelector(`[data-comp="${cssEscape(c.id)}"]`);

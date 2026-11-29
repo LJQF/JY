@@ -13,7 +13,7 @@ export const TYPES = {
       { id: 'a', x: -70, y: 0, sym: '−' },
       { id: 'b', x: 70, y: 0, sym: '+' },
     ],
-    defaults: { voltage: 6, internal: 0.3 },
+    defaults: { voltage: 6, internal: 0.3, hasInternal: true },
     accent: '#efb35d',
   },
   acSource: {
@@ -26,7 +26,7 @@ export const TYPES = {
       { id: 'a', x: -70, y: 0, sym: '−' },
       { id: 'b', x: 70, y: 0, sym: '+' },
     ],
-    defaults: { voltage: 6, frequency: 2, phase: 0, internal: 0.2 },
+    defaults: { voltage: 6, frequency: 2, phase: 0, internal: 0.2, hasInternal: true },
     accent: '#6ed0ff',
   },
   switch: {
@@ -105,7 +105,7 @@ export const TYPES = {
       { id: 'a', x: -53, y: 0 },
       { id: 'b', x: 53, y: 0 },
     ],
-    defaults: { range: 0.6 },
+    defaults: { range: 0.6, internal: 0.01, hasInternal: true },
     accent: '#7fd4ff',
   },
   voltmeter: {
